@@ -1,0 +1,35 @@
+# OpenAgent
+
+Static GitHub Pages app that turns the FreeAI chat-completions API into a continuously running agent.
+
+Files: index.html, style.css, app.js, icons.js, artifacts.js, config.js, plugins/*.js, plugins/index.json
+
+## Deploy
+1. Upload everything (keep `plugins/`) to a repo.
+2. Edit `config.js` (`baseUrl` = your Worker URL if you use the CORS proxy, `apiKey` if calling directly).
+3. Settings > Pages > deploy from `main`, root.
+
+## Workspace (right panel)
+- Plan: steps, substeps and descriptions the agent writes first and updates as it works.
+- Artifacts: files the agent builds (pages, apps, scripts, docs). Preview and run in a sandbox, view code, open in a tab, download (.zip for bundles).
+- Notes: saved summary, reminders for its future self (you can add some too), raw memory.
+- Context: what is sent every turn and an estimated token breakdown.
+
+## Core actions
+plan_set, plan_update, plan_add, summary_set, remind_set, remind_clear, memory_set/get/delete,
+artifact_create, artifact_write_file, artifact_patch, artifact_read, artifact_list, artifact_delete, artifact_open, artifact_run,
+fetch, fetch_text, js, now, wait, notify, log, ask_user, plugin_help.
+
+## Plugins
+Add `plugins/yours.js` and list it in `plugins/index.json`. Use `OpenAgent.rest({...})` or `OpenAgent.register({...})`.
+
+## Notes
+- Artifact previews run in a sandboxed iframe without same-origin access, so they cannot read your credentials, and localStorage is unavailable inside them.
+- The `js` action runs model-written code in the page; use trusted goals.
+
+## v7 additions
+- Attachments: images (sent inline to vision models, auto-disabled if rejected) and text files (saved as artifacts).
+- Multi-file artifacts: all files load together when opened; unreferenced css/js are auto-included; pages can link to each other.
+- New actions: plan_remove, progress_get, summary_get, memory_raw. plan_add accepts parent/after/substeps; ids never renumber.
+- System prompt lists only recently used plugin actions; others via plugin_help.
+- UI: progress strip, editable plan, toasts, fullscreen/phone-width preview, resizable workspace, shortcuts (Cmd/Ctrl+K new task, Cmd/Ctrl+. workspace).
