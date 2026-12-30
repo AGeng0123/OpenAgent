@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#faf9f5">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>OpenAgent</title>
+<link rel="stylesheet" href="style.css?v=9">
+</head>
+<body>
+<div class="app">
+  <div id="scrimL" class="scrim"></div>
+
+  <aside id="left" class="side left">
+    <div class="lh">
+      <div class="logo"><span class="mark"><i data-i="spark" data-s="16"></i></span><span class="wordmark">OpenAgent</span></div>
+      <button id="btnLeftClose" class="ib" title="Close sidebar"><i data-i="left"></i></button>
+    </div>
+    <button id="btnReset" class="newtask"><i data-i="plus" data-s="17"></i><span>New task</span><kbd>⌘K</kbd></button>
+    <nav class="menu">
+      <button id="btnPlugins"><i data-i="plug"></i><span>Plugins</span></button>
+      <button id="btnExport"><i data-i="download"></i><span>Export session</span></button>
+      <button id="btnSettings"><i data-i="sliders"></i><span>Settings</span></button>
+    </nav>
+    <div class="lscroll">
+      <div class="sec">Tasks</div><div id="slist"></div>
+    </div>
+  </aside>
+
+  <section class="center">
+    <header class="top">
+      <button id="btnLeft" class="ib" title="Menu"><i data-i="left"></i></button>
+      <div class="crumb"><button id="ttl" class="ttl" title="Rename task">New task</button><span id="status" class="pill" data-s="idle">idle</span></div>
+      <div class="grow"></div>
+      <button id="btnResume" class="btn hidden"><i data-i="play" data-s="13"></i><span>Resume</span></button>
+      <button id="btnTheme" class="ib" title="Toggle theme"><i data-i="moon"></i></button>
+      <button id="btnRight" class="ib" title="Workspace (⌘.)"><i data-i="right"></i><span id="dotR" class="dotbadge hidden"></span></button>
+    </header>
+    <button id="strip" class="strip hidden" title="Open plan">
+      <span class="scount"></span><span class="sbar"><i></i></span><span class="stxt"></span><i data-i="chev" data-s="15"></i>
+    </button>
+
+    <main id="main">
+      <div id="scroll" class="scroll"><div class="thread">
+        <div id="log"></div>
+        <div id="live" class="live hidden"><div class="lrow"><span class="lsp"><i data-i="loader" data-s="15"></i></span><span class="lst">Starting…</span><span class="lel"></span></div><div class="ltx hidden"></div></div>
+        <div id="liveAns" class="answer hidden"><div class="who"><i data-i="spark" data-s="14"></i><span>OpenAgent</span></div><div class="body"></div></div>
+      </div></div>
+      <button id="toBottom" class="tobottom hidden" title="Jump to latest"><i data-i="down" data-s="18"></i></button>
+      <div class="hero">
+        <div class="hero-mark"><i data-i="spark" data-s="30"></i></div>
+        <h1 id="greet">Hello</h1>
+        <p class="hero-sub">Describe a goal. OpenAgent plans it, works through the steps, and builds things you can open and run.</p>
+      </div>
+      <div class="dock">
+        <div id="composer" class="composer">
+          <div id="tray" class="tray hidden"></div>
+          <textarea id="input" rows="1" placeholder="What should I work on?" enterkeyhint="send" autocapitalize="sentences"></textarea>
+          <div class="crow">
+            <div class="cl">
+              <button id="btnAttach" class="ib sm" title="Attach files or images"><i data-i="clip" data-s="19"></i></button>
+              <button id="modelchip" class="chipbtn" title="Change model"><i data-i="brain" data-s="15"></i><span id="modelname">model</span></button>
+            </div>
+            <button id="btnSend" class="send idle" title="Send"><i data-i="up" data-s="18"></i></button>
+          </div>
+          <input id="file" type="file" multiple class="hidden">
+        </div>
+        <div id="suggest" class="suggest">
+          <button class="sg"><i data-i="globe" data-s="15"></i><span>Build a small web app</span></button>
+          <button class="sg"><i data-i="news" data-s="15"></i><span>Summarize Hacker News</span></button>
+          <button class="sg"><i data-i="sun" data-s="15"></i><span>Weather report</span></button>
+          <button class="sg"><i data-i="clip" data-s="15"></i><span>Analyze a file I attach</span></button>
+        </div>
+        <div class="disclaimer">OpenAgent can make mistakes. Review important results.</div>
+      </div>
+    </main>
+  </section>
+
+  <div id="scrimR" class="scrim"></div>
+  <aside id="right" class="side right">
+    <div id="rsz" class="rsz" title="Drag to resize"></div>
+    <div class="rh">
+      <div class="rtitle">Workspace</div>
+      <div class="grow"></div>
+      <button id="btnWide" class="ib" title="Expand panel"><i data-i="expand" data-s="17"></i></button>
+      <button id="btnRightClose" class="ib" title="Close"><i data-i="x"></i></button>
+    </div>
+    <div id="tabs" class="tabs">
+      <button data-tab="plan" class="on"><i data-i="list" data-s="16"></i><span>Plan</span><b id="bd-plan"></b></button>
+      <button data-tab="art"><i data-i="box" data-s="16"></i><span>Artifacts</span><b id="bd-art"></b></button>
+      <button data-tab="notes"><i data-i="note" data-s="16"></i><span>Notes</span><b id="bd-notes"></b></button>
+      <button data-tab="ctx"><i data-i="gauge" data-s="16"></i><span>Context</span></button>
+    </div>
+    <div class="panes">
+      <div id="pane-plan" class="pane"></div>
+      <div id="pane-art" class="pane hidden"></div>
+      <div id="pane-notes" class="pane hidden"></div>
+      <div id="pane-ctx" class="pane hidden"></div>
+    </div>
+  </aside>
+  <div id="toasts" class="toasts"></div>
+</div>
+<script src="config.js?v=9"></script>
+<script src="icons.js?v=9"></script>
+<script src="artifacts.js?v=9"></script>
+<script src="app.js?v=9"></script>
+</body>
+</html>

@@ -1,0 +1,1147 @@
+(() => {
+"use strict";
+const CFG = Object.assign({apiKey: "", baseUrl: "https://www.freeai.com/api/v1", model: "auto/coding:free", proxy: ""}, window.OPENAGENT_CONFIG || {});
+const $ = id => document.getElementById(id);
+const I = (n, s) => OAIcon.svg(n, s);
+const A = window.OAArt;
+const LS_DB = "openagent.sessions.v3", LS_OLD = "openagent.state.v2", LS_SET = "openagent.settings.v2", LS_CRED = "openagent.creds";
+const REQ_TIMEOUT = 90000, MAX_RESULT = 6000;
+
+const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+let SET = Object.assign({model: CFG.model, maxSteps: 0, stepDelay: 300, maxCtx: 40, ctxBudget: 32000, proxy: CFG.proxy, theme: "light", vision: true, stream: true, autoOpen: true, temp: 0.2, jsonMode: true, plannerModel: "auto/reasoning:free", compactAt: 24}, jget(LS_SET, {}));
+const saveSet = () => localStorage.setItem(LS_SET, JSON.stringify(SET));
+const allCreds = () => jget(LS_CRED, {});
+const creds = id => allCreds()[id] || {};
+const sleep = (ms, r, tok) => new Promise(res => { const t0 = Date.now(); const iv = setInterval(() => { if (r.token !== tok || Date.now() - t0 >= ms) { clearInterval(iv); res(); } }, 200); });
+const trunc = (s, n) => { n = n || MAX_RESULT; s = typeof s === "string" ? s : JSON.stringify(s); if (s === undefined) s = "undefined"; return s.length > n ? s.slice(0, n) + "... [truncated " + (s.length - n) + " chars]" : s; };
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = A.esc;
+const tok4 = n => Math.ceil(n / 4);
+const short = (t, n) => { t = String(t == null ? "" : t).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+
+// ---------- sessions ----------
+function blank(base) {
+  return Object.assign({id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: "New task", messages: [], memory: {}, running: false, goal: "", ui: [], steps: 0, tokens: 0, calls: 0,
+    plan: [], summary: "", reminders: [], remSeq: 0, artifacts: {}, ctx: null, sumStep: 0, nudgedPlan: false, recent: [], journal: [], pending: null, finished: false,
+    runId: 0, dirty: 0, chgSeq: 0, chkSeq: 0, guard: 0, skills: {}, digest: "", fails: 0, stall: 0, planPushed: false}, base || {});
+}
+function cleanUi(ui) {
+  const out = [], seenArt = {};
+  ui.forEach(e => {
+    if (!e) return;
+    if (e.cls === "step" && e.state === "run") return;
+    if (e.cls === "artifact") { if (seenArt[e.aid]) return; seenArt[e.aid] = 1; }
+    const p = out[out.length - 1];
+    if (p && e.cls !== "user" && JSON.stringify(p) === JSON.stringify(e)) return;
+    out.push(e);
+  });
+  return out;
+}
+function migrateUi(ui) {
+  const out = [];
+  ui.forEach(e => {
+    if (!e) return;
+    if (e.cls === "thought") out.push({cls: "step", kind: "think", text: e.text});
+    else if (e.cls === "action") { const t = String(e.text || ""), name = t.split("  ")[0]; out.push({cls: "step", kind: "action", name, args: t.slice(name.length).trim(), label: name, state: e.fail ? "fail" : "ok", detail: e.detail || ""}); }
+    else if (e.cls === "sys") { if (/^(Stopped|Reached the max)/.test(e.text || "")) out.push({cls: "step", kind: "note", text: e.text}); }
+    else out.push(e);
+  });
+  return out;
+}
+let DB = jget(LS_DB, null);
+if (!DB || !DB.order || !DB.order.length) {
+  const old = jget(LS_OLD, null); const s = blank(old && old.messages ? old : null);
+  if (s.goal) s.title = s.goal.slice(0, 40);
+  DB = {ver: 4, order: [s.id], active: s.id, items: {}}; DB.items[s.id] = s;
+}
+DB.order = DB.order.filter(id => DB.items[id]);
+DB.order.forEach(id => { const o = DB.items[id]; DB.items[id] = blank(o); DB.items[id].id = id; if (DB.ver !== 4) DB.items[id].ui = migrateUi(DB.items[id].ui); DB.items[id].ui = cleanUi(DB.items[id].ui); });
+DB.ver = 4;
+if (!DB.items[DB.active]) DB.active = DB.order[0];
+const RT = {};
+const rt = s => RT[s.id] || (RT[s.id] = {token: 0, looping: false, abortCtl: null, pendingAsk: null, phase: "", phaseSince: 0, raw: ""});
+const cur = () => DB.items[DB.active];
+const isActive = s => s.id === DB.active;
+function saveAll() {
+  DB.order.forEach(id => {
+    const s = DB.items[id];
+    if (s.messages.length > 200) s.messages.splice(0, s.messages.length - 200);
+    if (s.ui.length > 500) s.ui.splice(0, s.ui.length - 500);
+    if (s.journal.length > 300) s.journal.splice(0, s.journal.length - 300);
+  });
+  try { localStorage.setItem(LS_DB, JSON.stringify(DB)); } catch (e) { console.warn("save failed", e); }
+}
+const UI = {right: false, tab: "plan", art: null, vtab: "preview", file: null, rendered: "", logs: [], att: [], entry: null, entryFor: null, device: "fit", autoWide: false};
+let stick = true;
+function jr(s, kind, text) { s.journal.push({t: Date.now(), k: kind, v: short(text, 400)}); }
+const isBusy = (s, a) => s.running && a.lastRun === s.runId;
+
+// ---------- skills (markdown files in /skills) ----------
+const SKILLS = {index: [], text: {}};
+async function loadSkills() {
+  try {
+    SKILLS.index = await (await fetch("skills/index.json?v=9")).json();
+    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=9")).text(); } catch (e) {} }));
+  } catch (e) { console.warn("skills", e); }
+}
+function skillParts(text) {
+  const parts = [], lines = String(text).split("\n"); let cur2 = {title: "", body: []};
+  lines.forEach(l => { const m = l.match(/^##\s+(.*)/); if (m) { parts.push(cur2); cur2 = {title: m[1].trim(), body: []}; } else cur2.body.push(l); });
+  parts.push(cur2); return parts.map(p => ({title: p.title, body: p.body.join("\n").trim()}));
+}
+function skillGet(s, a) {
+  const name = String(a.name || "").toLowerCase(), text = SKILLS.text[name];
+  if (!text) throw new Error("No skill \"" + a.name + "\". Available: " + SKILLS.index.map(k => k.name).join(", "));
+  s.skills[name] = true; const parts = skillParts(text);
+  const find = re => parts.filter(p => re.test(p.title.toLowerCase()));
+  if (a.section && /check/i.test(a.section)) { s.chkSeq = s.chgSeq; return "# " + name + " checklist\n" + find(/^checklist/).map(p => p.body).join("\n"); }
+  if (a.branch) {
+    const b = String(a.branch).toLowerCase(), hit = parts.filter(p => /^branch/.test(p.title.toLowerCase()) && p.title.toLowerCase().indexOf(b) >= 0);
+    if (!hit.length) throw new Error("No branch \"" + a.branch + "\" in " + name + ". Branches: " + parts.filter(p => /^branch/i.test(p.title)).map(p => p.title.replace(/^branch:\s*/i, "")).join(" | "));
+    return "# " + name + " (branch)\n" + hit.map(p => "## " + p.title + "\n" + p.body).join("\n\n") + "\n\n" + find(/^(common|rules)/).map(p => "## " + p.title + "\n" + p.body).join("\n\n") + "\n\n" + find(/^checklist/).map(p => "## " + p.title + "\n" + p.body).join("\n");
+  }
+  return text;
+}
+
+// ---------- markdown ----------
+function inl(x) {
+  const codes = [];
+  x = String(x).replace(/`([^`\n]+)`/g, (m, c) => { codes.push("<code>" + esc(c) + "</code>"); return "\u0001" + (codes.length - 1) + "\u0001"; });
+  x = esc(x)
+    .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/__([^_\n]+)__/g, "<b>$1</b>")
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, "$1<i>$2</i>").replace(/(^|[^_\w])_([^_\n]+)_(?!\w)/g, "$1<i>$2</i>")
+    .replace(/~~([^~\n]+)~~/g, "<s>$1</s>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,;:!?])/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  return x.replace(/\u0001(\d+)\u0001/g, (m, i) => codes[+i]);
+}
+function codeBlock(code, lang) { return '<div class="cb"><div class="cbh"><span>' + esc(lang || "code") + '</span><button class="cbcopy" data-cc>Copy</button></div><pre><code>' + esc(code) + "</code></pre></div>"; }
+function md(src) {
+  const lines = String(src == null ? "" : src).replace(/\r\n?/g, "\n").split("\n"), out = []; let i = 0;
+  const isBlock = l => /^\s*```/.test(l) || /^#{1,6}\s/.test(l) || /^\s*>/.test(l) || /^\s*([-*+]|\d+[.)])\s+/.test(l) || /^\s*([-*_])(\s*\1){2,}\s*$/.test(l);
+  while (i < lines.length) {
+    const line = lines[i]; let m;
+    if ((m = line.match(/^\s*```\s*([\w+#.-]*)\s*$/))) { const buf = []; i++; while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) { buf.push(lines[i]); i++; } i++; out.push(codeBlock(buf.join("\n"), m[1])); continue; }
+    if (!line.trim()) { i++; continue; }
+    if ((m = line.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/))) { const n = Math.min(m[1].length, 4); out.push("<h" + n + ">" + inl(m[2]) + "</h" + n + ">"); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+    if (line.indexOf("|") >= 0 && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(lines[i + 1])) {
+      const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      const head = cells(line); i += 2; const rows = [];
+      while (i < lines.length && lines[i].indexOf("|") >= 0 && lines[i].trim()) { rows.push(cells(lines[i])); i++; }
+      out.push('<div class="tw"><table><thead><tr>' + head.map(c => "<th>" + inl(c) + "</th>").join("") + "</tr></thead><tbody>" + rows.map(r => "<tr>" + head.map((_, k) => "<td>" + inl(r[k] || "") + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>"); continue;
+    }
+    if (/^\s*>/.test(line)) { const buf = []; while (i < lines.length && /^\s*>/.test(lines[i])) { buf.push(lines[i].replace(/^\s*>\s?/, "")); i++; } out.push("<blockquote>" + md(buf.join("\n")) + "</blockquote>"); continue; }
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+      const stack = []; let html = "";
+      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+        const mm = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)/), ind = mm[1].replace(/\t/g, "  ").length, tag = /\d/.test(mm[2]) ? "ol" : "ul";
+        while (stack.length && stack[stack.length - 1].ind > ind) { html += "</li></" + stack.pop().tag + ">"; }
+        if (!stack.length || ind > stack[stack.length - 1].ind) { html += "<" + tag + ">"; stack.push({ind, tag}); } else html += "</li>";
+        let txt = mm[3], task = txt.match(/^\[( |x|X)\]\s+(.*)/);
+        html += "<li>" + (task ? '<span class="task' + (task[1] === " " ? "" : " on") + '"></span>' + inl(task[2]) : inl(txt)); i++;
+      }
+      while (stack.length) html += "</li></" + stack.pop().tag + ">";
+      out.push(html); continue;
+    }
+    const buf = [line]; i++;
+    while (i < lines.length && lines[i].trim() && !isBlock(lines[i])) { buf.push(lines[i]); i++; }
+    out.push("<p>" + buf.map(inl).join("<br>") + "</p>");
+  }
+  return out.join("");
+}
+function partialField(text, field) {
+  const m = new RegExp('"' + field + '"\\s*:\\s*"').exec(text); if (!m) return null;
+  let out = "", e = false;
+  for (let i = m.index + m[0].length; i < text.length; i++) {
+    const c = text[i];
+    if (e) { out += c === "n" ? "\n" : c === "t" ? "\t" : c === "u" ? "" : c; e = false; }
+    else if (c === "\\") e = true; else if (c === '"') return {text: out, closed: true}; else out += c;
+  }
+  return {text: out, closed: false};
+}
+
+// ---------- thread rendering ----------
+const NODES = new WeakMap();
+let chain = null, turnChains = [];
+const scrollDown = force => { const s = $("scroll"); if (force || stick) s.scrollTop = s.scrollHeight; };
+const append = n => $("log").appendChild(n);
+const endChain = () => { chain = null; };
+function ensureChain() {
+  if (chain) return chain;
+  const d = el("div", "chain", '<button class="chead"><span class="ctxt"></span><span class="cchev">' + I("chev", 14) + '</span></button><div class="clines"></div>');
+  d._n = 0; d.querySelector(".chead").onclick = () => d.classList.toggle("collapsed");
+  append(d); chain = d; turnChains.push(d); return d;
+}
+function lineIcon(e) { if (e.kind === "think") return I("brain", 15); if (e.state === "run") return '<i class="spin">' + I("loader", 15) + "</i>"; if (e.state === "fail") return I("x", 15); return I("check", 15); }
+function buildLine(e) {
+  const think = e.kind === "think", body = think ? e.text : e.detail;
+  const hasBody = !!body && (!think || String(body).length > 110 || String(body).indexOf("\n") >= 0);
+  const d = el("div", "line " + (think ? "think" : (e.state || "ok")));
+  d.innerHTML = '<button class="lhead"><span class="lic">' + lineIcon(e) + '</span><span class="lt"></span><span class="lm"></span>' + (hasBody ? '<span class="lch">' + I("chev", 13) + "</span>" : "") + "</button>" + (hasBody ? '<div class="lbody"></div>' : "");
+  d.querySelector(".lt").textContent = think ? short(e.text, 120) : e.label;
+  if (e.ms >= 800) d.querySelector(".lm").textContent = (e.ms / 1000).toFixed(1) + "s";
+  if (hasBody) {
+    const b = d.querySelector(".lbody");
+    if (think) b.innerHTML = md(e.text); else { const pre = el("pre"); pre.textContent = body; b.appendChild(pre); }
+    d.querySelector(".lhead").onclick = () => d.classList.toggle("open");
+  }
+  return d;
+}
+function renderStep(e) {
+  const old = NODES.get(e), nn = buildLine(e);
+  if (old && old.parentNode) { if (old.classList.contains("open")) nn.classList.add("open"); old.replaceWith(nn); }
+  else { const c = ensureChain(); c.querySelector(".clines").appendChild(nn); c._n++; c.querySelector(".ctxt").textContent = c._n + " step" + (c._n === 1 ? "" : "s"); }
+  NODES.set(e, nn); scrollDown();
+}
+function thumbEl(a) {
+  const w = el("div", "thumb"), f = document.createElement("iframe");
+  f.setAttribute("sandbox", ""); f.setAttribute("tabindex", "-1"); f.setAttribute("aria-hidden", "true"); f.srcdoc = A.build(a, "th", md);
+  w.appendChild(f); requestAnimationFrame(() => { f.style.transform = "scale(" + ((w.clientWidth || 120) / 900) + ")"; }); return w;
+}
+function artCard(s, a, big) {
+  const k = A.kind(a), n = Object.keys(a.files).length;
+  const d = el("button", "xcard" + (big ? " big" : "")); d.appendChild(thumbEl(a));
+  const t = el("div", "xt", '<div class="xn"></div><div class="xm"></div><div class="xs" data-busy="' + esc(a.id) + '"><span class="bw"><i class="spin">' + I("loader", 12) + '</i>Agent is working on this</span><span class="br">Ready</span></div>');
+  t.querySelector(".xn").textContent = a.title; t.querySelector(".xm").textContent = k[0] + " · " + n + " file" + (n === 1 ? "" : "s") + " · v" + a.version;
+  d.appendChild(t); d.onclick = () => openArtifact(a.id); updateBusyIn(d, s); return d;
+}
+function updateBusyIn(root, s) { root.querySelectorAll("[data-busy]").forEach(n => { const a = s.artifacts[n.dataset.busy]; n.classList.toggle("on", !!(a && isBusy(s, a))); }); }
+function renderCard(e) {
+  const log = $("log");
+  if (e.cls === "user") {
+    endChain(); turnChains = []; const d = el("div", "msg-user");
+    if (e.files && e.files.length) { const fr = el("div", "afiles"); e.files.forEach(f => { const c = el("div", "afile", (f.thumb ? '<img alt="">' : '<span class="fi">' + I("file", 14) + "</span>") + '<span class="n"></span>'); if (f.thumb) c.querySelector("img").src = f.thumb; c.querySelector(".n").textContent = f.name; fr.appendChild(c); }); d.appendChild(fr); }
+    const b = el("div", "bubble"); b.textContent = e.text || ""; d.appendChild(b); log.appendChild(d);
+  } else if (e.cls === "step") {
+    if (e.kind === "note") { endChain(); const t = el("div", "sys"); t.textContent = e.text; log.appendChild(t); } else renderStep(e);
+  } else if (e.cls === "artifact") {
+    endChain(); const s = cur(), a = s.artifacts[e.aid]; if (a) log.appendChild(artCard(s, a, false));
+  } else {
+    endChain();
+    const d = el("div", "answer " + e.cls), lab = e.cls === "err" ? (e.tag || "Error") : (e.tag && e.tag !== "done" ? e.tag : "OpenAgent");
+    d.innerHTML = '<div class="who">' + I("spark", 14) + '<span></span></div><div class="body"></div>' + (e.cls === "final" ? '<div class="tools"><button data-copyans>' + I("copy", 15) + "<span>Copy</span></button></div>" : "");
+    d.querySelector(".who span").textContent = lab; d.querySelector(".body").innerHTML = md(e.text);
+    const cb = d.querySelector("[data-copyans]"); if (cb) cb.onclick = () => { try { navigator.clipboard.writeText(e.text); toast("Copied"); } catch (x) {} };
+    log.appendChild(d);
+    if (e.tag === "done") turnChains.forEach(c => c.classList.add("collapsed"));
+  }
+  scrollDown(e.cls === "user");
+}
+function addUi(s, e) { s.ui.push(e); if (isActive(s)) renderCard(e); saveAll(); refresh(s); return e; }
+function updateStep(s, e) { if (isActive(s)) renderStep(e); saveAll(); }
+function renderLog() { $("log").innerHTML = ""; chain = null; turnChains = []; cur().ui.forEach(renderCard); }
+
+// ---------- live status (only while the agent is really running) ----------
+function setPhase(s, text) { const r = rt(s); r.phase = text; r.phaseSince = Date.now(); if (isActive(s)) { paintLive(); paintPill(); } }
+let liveRaf = 0;
+function schedLive() { if (!liveRaf) liveRaf = requestAnimationFrame(() => { liveRaf = 0; paintLive(); }); }
+function paintLive() {
+  const s = cur(), r = rt(s), box = $("live"), ans = $("liveAns");
+  if (!s.running) { box.classList.add("hidden"); ans.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const waiting = (r.phase || "").indexOf("Waiting for your") === 0;
+  box.classList.toggle("still", waiting);
+  box.querySelector(".lst").textContent = r.phase || "Starting…";
+  const secs = Math.floor((Date.now() - (r.phaseSince || Date.now())) / 1000);
+  box.querySelector(".lel").textContent = secs >= 3 && !waiting ? secs + "s" : "";
+  let th = "", fin = null;
+  if (r.raw) { const f = partialField(r.raw, "final"), t = partialField(r.raw, "thought"); if (f && f.text) fin = f.text; else if (t && t.text) th = t.text; }
+  const tx = box.querySelector(".ltx"); tx.textContent = th; tx.classList.toggle("hidden", !th);
+  if (fin != null) { ans.classList.remove("hidden"); ans.querySelector(".body").innerHTML = md(fin); } else ans.classList.add("hidden");
+  scrollDown();
+}
+setInterval(() => { const s = cur(); if (s.running) { const r = rt(s), n = $("live").querySelector(".lel"), secs = Math.floor((Date.now() - (r.phaseSince || Date.now())) / 1000); if (!$("live").classList.contains("still")) n.textContent = secs >= 3 ? secs + "s" : ""; } }, 1000);
+
+// ---------- chrome ----------
+function pillState(s) {
+  const p = rt(s).phase || "";
+  if (!s.running) return s.finished ? ["Done", "done"] : (s.messages.length ? ["Paused", "paused"] : ["Ready", "idle"]);
+  if (p.indexOf("Waiting for your") === 0) return ["Waiting for you", "waiting"];
+  if (p.indexOf("Retrying") === 0) return ["Reconnecting", "reconnecting"];
+  return ["Working", "working"];
+}
+function paintPill() { const s = cur(), st = pillState(s), pill = $("status"); pill.textContent = st[0]; pill.dataset.s = st[1]; }
+function renderStrip(s) {
+  const st = $("strip");
+  if (!s.plan.length || !s.ui.length) { st.classList.add("hidden"); return; }
+  const {t, d} = planStats(s), all = flat(s), act = all.filter(x => x.status === "active").pop() || all.filter(x => x.status === "pending")[0];
+  st.classList.remove("hidden"); st.querySelector(".scount").textContent = d + "/" + t;
+  st.querySelector(".sbar i").style.width = Math.round(t ? d / t * 100 : 0) + "%";
+  st.querySelector(".stxt").textContent = d === t ? "All steps complete" : (act ? act.id + "  " + act.title : "");
+}
+function toast(msg, kind) { const t = el("div", "toast " + (kind || "")); t.textContent = msg; $("toasts").appendChild(t); setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 280); }, 2600); }
+function updateSend() {
+  const s = cur(), b = $("btnSend"), has = $("input").value.trim().length > 0 || UI.att.length > 0;
+  if (s.running && !has) { b.innerHTML = I("stop", 16); b.className = "send stop"; b.title = "Stop"; }
+  else { b.innerHTML = I("up", 18); b.className = "send" + (has ? "" : " idle"); b.title = "Send"; }
+}
+function paint() {
+  const s = cur();
+  $("ttl").textContent = s.title; paintPill(); renderStrip(s);
+  $("btnResume").classList.toggle("hidden", s.running || s.finished || !s.messages.length);
+  $("main").classList.toggle("chatting", s.ui.length > 0 || s.running);
+  updateSend(); paintLive(); updateBusyIn(document, s);
+}
+function refresh(s) { if (isActive(s)) { paint(); renderRight(); } renderSessions(); }
+function renderSessions() {
+  const box = $("slist"); box.innerHTML = "";
+  DB.order.forEach(id => {
+    const s = DB.items[id], waiting = s.running && (rt(s).phase || "").indexOf("Waiting for your") === 0;
+    const row = el("div", "srow" + (id === DB.active ? " on" : ""), (s.running ? (waiting ? '<span class="sdot w"></span>' : '<span class="sspin spin">' + I("loader", 12) + "</span>") : '<span class="sdot"></span>') + '<span class="t"></span><button class="x" title="Delete task">' + I("x", 15) + "</button>");
+    row.querySelector(".t").textContent = s.title; row.onclick = () => switchTo(id);
+    row.querySelector(".x").onclick = ev => { ev.stopPropagation(); deleteSession(id); }; box.appendChild(row);
+  });
+}
+function switchTo(id) {
+  DB.active = id; const s = cur(); UI.art = null; UI.rendered = ""; UI.tab = "plan"; UI.entry = null; stick = true;
+  renderLog(); scrollDown(true); paint(); renderSessions(); renderRight(); saveAll();
+  if (window.innerWidth <= 820) setLeft(false);
+}
+function newSession() {
+  const c = cur(); if (!c.ui.length && !c.running) { if (window.innerWidth <= 820) setLeft(false); $("input").focus(); return; }
+  const s = blank(); DB.items[s.id] = s; DB.order.unshift(s.id); switchTo(s.id); $("input").focus();
+}
+function deleteSession(id) {
+  const s = DB.items[id]; if (!s) return;
+  if ((s.ui.length || s.running) && !confirm("Delete task \"" + s.title + "\"?")) return;
+  const r = rt(s); r.token++; r.looping = false; if (r.abortCtl) r.abortCtl.abort(); if (r.pendingAsk) r.pendingAsk("(deleted)");
+  s.running = false; delete DB.items[id]; delete RT[id]; DB.order = DB.order.filter(x => x !== id);
+  if (!DB.order.length) { const n = blank(); DB.items[n.id] = n; DB.order.push(n.id); }
+  if (DB.active === id) switchTo(DB.order[0]); else { renderSessions(); saveAll(); }
+  syncAwake();
+}
+function setLeft(open) { document.body.classList.toggle("l-open", open); }
+function setRight(open) { UI.right = open; document.body.classList.toggle("r-open", open); if (open) { $("dotR").classList.add("hidden"); if (window.innerWidth < 1320) setLeft(false); } renderRight(); }
+function ping() { if (!UI.right) $("dotR").classList.remove("hidden"); }
+function openArtifact(id) {
+  UI.tab = "art"; UI.art = id; UI.vtab = "preview"; UI.file = null; UI.entry = null; UI.entryFor = id; UI.rendered = "";
+  if (!document.body.classList.contains("wide")) { document.body.classList.add("wide"); UI.autoWide = true; }
+  document.body.style.removeProperty("--rw"); setRight(true);
+}
+function closeArtifact() { UI.art = null; UI.rendered = ""; if (UI.autoWide) { document.body.classList.remove("wide"); UI.autoWide = false; } renderRight(); }
+
+// ---------- workspace: plan (read-only: only the agent edits it) ----------
+const flat = s => { const o = []; s.plan.forEach(st => { o.push(st); st.subs.forEach(x => o.push(x)); }); return o; };
+const findStep = (s, id) => flat(s).find(x => x.id === String(id));
+function currentStep(s) {
+  const all = flat(s), act = all.filter(x => x.status === "active"), sub = act.filter(x => x.id.indexOf(".") > 0).pop();
+  return sub || act.pop() || all.filter(x => x.status === "pending")[0] || null;
+}
+function advance(s) {
+  s.plan.forEach(p => { if (p.subs.length && ["done", "failed", "skipped"].indexOf(p.status) < 0 && p.subs.every(x => x.status === "done" || x.status === "skipped")) p.status = "done"; });
+  if (!s.plan.some(p => p.status === "active")) { const nx = s.plan.filter(p => p.status === "pending")[0]; if (nx) nx.status = "active"; }
+  const a = s.plan.filter(p => p.status === "active")[0];
+  if (a && a.subs.length && !a.subs.some(x => x.status === "active")) { const nx = a.subs.filter(x => x.status === "pending")[0]; if (nx) nx.status = "active"; }
+}
+function planStats(s) { return {t: s.plan.length, d: s.plan.filter(x => x.status === "done" || x.status === "skipped").length}; }
+function stIcon(st, live) {
+  if (st === "active") return live ? '<span class="st active"><i class="spin">' + I("loader", 16) + "</i></span>" : '<span class="st paused"></span>';
+  if (st === "done") return '<span class="st done">' + I("check", 13) + "</span>";
+  if (st === "failed") return '<span class="st failed">' + I("x", 13) + "</span>";
+  if (st === "skipped") return '<span class="st skipped">' + I("minus", 13) + "</span>";
+  return '<span class="st pending"></span>';
+}
+const emptyState = (icon, t, d) => '<div class="empty"><div class="eico">' + I(icon, 24) + '</div><div class="et">' + esc(t) + '</div><div class="ed">' + esc(d) + "</div></div>";
+function itemHtml(x, sub, live) {
+  return '<div class="pi ' + x.status + '">' + stIcon(x.status, live) + '<div class="pc"><div class="pt"><span class="num">' + esc(x.id) + "</span>" + esc(x.title) + "</div>" +
+    (x.description ? '<div class="pd">' + esc(x.description) + "</div>" : "") + (x.note ? '<div class="pn2">' + esc(x.note) + "</div>" : "") +
+    (!sub && x.subs && x.subs.length ? '<div class="subs">' + x.subs.map(y => itemHtml(y, true, live)).join("") + "</div>" : "") + "</div></div>";
+}
+function renderPlan(s) {
+  const p = $("pane-plan");
+  if (!s.plan.length) { p.innerHTML = emptyState("list", "No plan yet", "For multi-step requests the agent first outlines its steps here and updates them as it works."); return; }
+  const {t, d} = planStats(s), pct = Math.round(t ? d / t * 100 : 0), all = flat(s), cnt = k => all.filter(x => x.status === k).length, live = s.running;
+  p.innerHTML = '<div class="card"><h5>Progress</h5><div class="pbar"><i style="width:' + pct + '%"></i></div><div class="pstat"><span>' + d + " of " + t + " steps</span><span>" + pct + '%</span></div><div class="pcount"><span><b>' + cnt("active") + "</b> in progress</span><span><b>" + cnt("pending") + "</b> to do</span><span><b>" + cnt("failed") + "</b> failed</span></div></div>" +
+    '<div class="card" style="padding-top:6px;padding-bottom:6px">' + s.plan.map(x => itemHtml(x, false, live)).join("") + "</div>";
+}
+
+// ---------- workspace: artifacts ----------
+function renderArtifacts(s) {
+  const p = $("pane-art"), arts = Object.keys(s.artifacts).map(k => s.artifacts[k]).sort((a, b) => b.updated - a.updated);
+  if (UI.art && s.artifacts[UI.art]) { renderArtDetail(s, s.artifacts[UI.art]); return; }
+  UI.art = null; const key = "list:" + s.id + ":" + arts.map(a => a.id + a.version).join(",");
+  if (UI.rendered === key) { updateBusyIn(p, s); return; }
+  UI.rendered = key; p.classList.remove("flush");
+  if (!arts.length) { p.innerHTML = emptyState("box", "No artifacts yet", "Pages, apps, code and documents the agent builds appear here as cards. Open one to preview, run and download it."); return; }
+  p.innerHTML = '<div class="agrid"></div>'; arts.forEach(a => p.firstChild.appendChild(artCard(s, a, true)));
+}
+const pagesOf = a => Object.keys(a.files).filter(n => /\.html?$/i.test(n));
+const artView = a => Object.assign({}, a, {entry: UI.entry && a.files[UI.entry] != null ? UI.entry : a.entry});
+function renderArtDetail(s, a) {
+  if (UI.entryFor !== a.id) { UI.entryFor = a.id; UI.entry = null; }
+  const p = $("pane-art"), key = [s.id, a.id, a.version, UI.entry || "", UI.device].join(":");
+  if (UI.rendered !== key) {
+    UI.rendered = key; p.classList.add("flush"); UI.logs = [];
+    const pages = pagesOf(a), curPage = UI.entry && a.files[UI.entry] != null ? UI.entry : a.entry;
+    p.innerHTML = '<div class="avh"><button class="ib" data-a="back" title="Back">' + I("back") + '</button><span class="t"></span><span class="xs" data-busy="' + esc(a.id) + '"><span class="bw"><i class="spin">' + I("loader", 12) + '</i>Agent is working on this</span><span class="br">Ready</span></span><span class="v">v' + a.version + "</span></div>" +
+      '<div class="avt"><div class="seg"><button data-a="v-preview">' + I("eye", 15) + 'Preview</button><button data-a="v-code">' + I("code", 15) + 'Code</button><button data-a="v-console">' + I("term", 15) + 'Console<b class="cbadge"></b></button></div><div class="grow"></div>' +
+      (pages.length > 1 ? '<select data-a="page" title="Page">' + pages.map(n => '<option value="' + esc(n) + '"' + (n === curPage ? " selected" : "") + ">" + esc(n) + "</option>").join("") + "</select>" : "") +
+      '<button class="ib" data-a="dev" title="' + (UI.device === "phone" ? "Desktop width" : "Phone width") + '">' + I(UI.device === "phone" ? "monitor" : "phone", 17) + '</button><button class="ib" data-a="full" title="Full screen">' + I("expand", 17) + '</button><button class="ib" data-a="reload" title="Reload">' + I("refresh", 17) + '</button><button class="ib" data-a="tab" title="Open in new tab">' + I("ext", 17) + '</button><button class="ib" data-a="dl" title="Download">' + I("download", 17) + '</button><button class="ib" data-a="del" title="Delete">' + I("trash", 17) + "</button></div>" +
+      '<div class="vbody"><div class="vp vp-preview ' + (UI.device === "phone" ? "phone" : "") + '"></div><div class="vp vp-code hidden"></div><div class="vp vp-console hidden"><div class="cons"><div class="cl"></div></div><button class="btn ghost sm" data-a="clr" style="margin:8px 0 0">Clear</button></div></div>';
+    p.querySelector(".avh .t").textContent = a.title;
+    const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups"); f.title = a.title;
+    f.srcdoc = A.build(artView(a), "view-" + a.id + "-" + a.version, md); p.querySelector(".vp-preview").appendChild(f);
+    renderCode(a); renderCons();
+    p.onchange = ev => { const b = ev.target.closest("[data-a=page]"); if (b) { UI.entry = b.value; UI.rendered = ""; renderRight(); } };
+    p.onclick = ev => {
+      const b = ev.target.closest("[data-a]"); if (!b || b.tagName === "SELECT") return; const act = b.dataset.a;
+      if (act.indexOf("v-") === 0) { UI.vtab = act.slice(2); setVtab(); }
+      else if (act === "back") closeArtifact();
+      else if (act === "reload") { UI.rendered = ""; renderRight(); }
+      else if (act === "dev") { UI.device = UI.device === "phone" ? "fit" : "phone"; UI.rendered = ""; renderRight(); }
+      else if (act === "full") openFullscreen(a);
+      else if (act === "tab") { const u = URL.createObjectURL(new Blob([A.build(artView(a), "tab", md)], {type: "text/html"})); window.open(u, "_blank"); }
+      else if (act === "dl") downloadArt(a);
+      else if (act === "del") { if (confirm("Delete artifact \"" + a.title + "\"?")) { delete s.artifacts[a.id]; saveAll(); closeArtifact(); } }
+      else if (act === "clr") { UI.logs = []; renderCons(); }
+    };
+  }
+  setVtab(); updateBusyIn(p, s);
+}
+function setVtab() {
+  const p = $("pane-art"); ["preview", "code", "console"].forEach(k => { const v = p.querySelector(".vp-" + k); if (v) v.classList.toggle("hidden", k !== UI.vtab); const b = p.querySelector('[data-a="v-' + k + '"]'); if (b) b.classList.toggle("on", k === UI.vtab); });
+}
+function renderCode(a) {
+  const box = $("pane-art").querySelector(".vp-code"); if (!box) return; box.innerHTML = "";
+  const names = Object.keys(a.files), file = UI.file && a.files[UI.file] != null ? UI.file : (a.entry || names[0]);
+  const fl = el("div", "files"); names.forEach(n => { const b = el("button", n === file ? "on" : ""); b.textContent = n; b.onclick = () => { UI.file = n; renderCode(a); }; fl.appendChild(b); }); box.appendChild(fl);
+  const pre = el("pre", "codeview"); pre.textContent = a.files[file] == null ? "" : a.files[file]; box.appendChild(pre);
+  const cp = el("button", "btn ghost sm", I("copy", 14) + "<span>Copy file</span>"); cp.style.margin = "8px 0 0"; cp.onclick = () => { try { navigator.clipboard.writeText(a.files[file]); toast("Copied " + file); } catch (x) {} }; box.appendChild(cp);
+}
+function renderCons() {
+  const p = $("pane-art"), c = p.querySelector(".vp-console .cl"); if (!c) return;
+  c.innerHTML = UI.logs.length ? UI.logs.slice(-120).map(l => '<div class="l-' + esc(l.t) + '">' + esc(l.m) + "</div>").join("") : '<span class="none">No console output yet.</span>'; c.scrollTop = c.scrollHeight;
+  const errs = UI.logs.filter(l => l.t === "error").length, b = p.querySelector(".cbadge"); if (b) { b.textContent = errs || (UI.logs.length || ""); b.classList.toggle("err", errs > 0); }
+}
+function openFullscreen(a) {
+  const o = el("div", "fsov", '<div class="fsh"><span class="t"></span><button class="ib" data-x title="Close (Esc)">' + I("x") + "</button></div>"); o.querySelector(".t").textContent = a.title;
+  const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups"); f.srcdoc = A.build(artView(a), "fs-" + a.id + "-" + a.version, md);
+  o.appendChild(f); o.querySelector("[data-x]").onclick = () => o.remove(); document.body.appendChild(o);
+}
+window.addEventListener("message", e => {
+  const d = e.data; if (!d || !d.oa || !UI.art) return; const a = cur().artifacts[UI.art]; if (!a || d.id !== "view-" + a.id + "-" + a.version) return;
+  if (d.t === "nav") { const f = A.norm(String(d.m).split("#")[0].split("?")[0]); if (a.files[f] != null) { UI.entry = f; UI.rendered = ""; renderRight(); } else { UI.logs.push({t: "warn", m: "Link to a missing file: " + d.m}); renderCons(); } return; }
+  UI.logs.push({t: d.t, m: String(d.m).slice(0, 800)}); renderCons();
+});
+function downloadArt(a) {
+  const names = Object.keys(a.files); let blob, name;
+  if (names.length === 1) { blob = new Blob([a.files[names[0]]], {type: "text/plain"}); name = names[0].split("/").pop(); } else { blob = A.zip(a.files); name = A.slug(a.title) + ".zip"; }
+  const l = document.createElement("a"); l.href = URL.createObjectURL(blob); l.download = name; document.body.appendChild(l); l.click(); l.remove();
+}
+
+// ---------- workspace: notes (read-only) + context ----------
+function remMeta(r, s) { const w = r.dueStep > s.steps ? "starts in " + (r.dueStep - s.steps) + " action" + (r.dueStep - s.steps === 1 ? "" : "s") + " · " : ""; return w + (r.mode === "once" ? "shown once" : "always shown"); }
+function renderNotes(s) {
+  const p = $("pane-notes"), mk = Object.keys(s.memory), jl = s.journal.slice(-60).reverse();
+  p.innerHTML =
+    '<div class="card"><h5>' + I("note", 14) + "<span>Saved summary</span></h5>" + (s.summary ? '<div class="srt body">' + md(s.summary) + "</div>" : '<div class="muted sm">Nothing saved yet. The agent writes progress notes here at milestones.</div>') + "</div>" +
+    (s.digest ? '<div class="card"><h5>' + I("note", 14) + '<span>Condensed history</span></h5><div class="srt body" id="digBody"></div></div>' : "") +
+    '<div class="card"><h5>' + I("bell", 14) + '<span>Reminders</span><span class="grow"></span><span class="cnt">' + s.reminders.length + "</span></h5>" +
+    (s.reminders.length ? s.reminders.map(() => '<div class="rem"><span class="bi">' + I("bell", 15) + '</span><div class="rt"><div></div><div class="rm"></div></div></div>').join("") : '<div class="muted sm">None. Only the agent can leave reminders for itself.</div>') + "</div>" +
+    '<div class="card"><h5>' + I("brain", 14) + '<span>Memory</span><span class="grow"></span><span class="cnt">' + mk.length + "</span></h5>" +
+    (mk.length ? mk.map(() => '<div class="kv"><span class="k"></span><span class="v"></span></div>').join("") : '<div class="muted sm">Empty. Facts the agent chooses to remember appear here.</div>') + "</div>" +
+    '<div class="card"><h5>' + I("term", 14) + '<span>Raw memory</span><span class="grow"></span><span class="cnt">' + s.journal.length + '</span></h5><div class="muted sm" style="margin-bottom:6px">Recorded automatically for every message and action.</div><div class="jl">' + jl.map(() => '<div class="jr"><span class="jt"></span><span class="jk"></span><span class="jv"></span></div>').join("") + "</div></div>";
+  if (s.digest) $("digBody").textContent = s.digest;
+  const rems = p.querySelectorAll(".rem"); s.reminders.forEach((r, i) => { rems[i].querySelector(".rt > div").textContent = r.text; rems[i].querySelector(".rm").textContent = remMeta(r, s); });
+  const kvs = p.querySelectorAll(".kv"); mk.forEach((k, i) => { kvs[i].querySelector(".k").textContent = k; const v = s.memory[k]; kvs[i].querySelector(".v").textContent = typeof v === "string" ? v : JSON.stringify(v); });
+  const jr2 = p.querySelectorAll(".jr"); jl.forEach((j, i) => { jr2[i].querySelector(".jt").textContent = new Date(j.t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}); jr2[i].querySelector(".jk").textContent = j.k; jr2[i].querySelector(".jv").textContent = j.v; });
+}
+const CTXCOL = {rules: "#c6613f", plugins: "#1f7a8c", plan: "#2e8f5f", summary: "#a8710f", reminders: "#8a5cc2", memory: "#5b7fd1", artifacts: "#d1568f", convo: "#8b8a82"};
+const CTXNAME = {rules: "Instructions & actions", plugins: "Plugin catalog", plan: "Plan & progress", summary: "Saved summary", reminders: "Reminders", memory: "Memory & raw memory", artifacts: "Artifact index", convo: "Conversation window"};
+function renderContext(s) {
+  const p = $("pane-ctx"), c = s.ctx;
+  if (!c) { p.innerHTML = emptyState("gauge", "No request yet", "After the first model call this shows what the agent is given each turn and how much of the context budget it uses."); return; }
+  const total = Math.max(1, c.total), pct = Math.min(100, Math.round(total / SET.ctxBudget * 100)), keys = Object.keys(CTXNAME);
+  p.innerHTML = '<div class="card"><h5>Last request</h5><div class="big">~' + total.toLocaleString() + ' <span style="font-size:15px;font-family:var(--sans);color:var(--muted)">tokens</span></div><div class="bigsub">' + pct + "% of the " + SET.ctxBudget.toLocaleString() + "-token budget (4 characters per token)</div>" +
+    '<div class="meter">' + keys.map(k => '<i style="width:' + ((c.parts[k] || 0) / total * 100) + "%;background:" + CTXCOL[k] + '"></i>').join("") + "</div></div>" +
+    '<div class="card"><h5>Breakdown</h5><div class="legend">' + keys.map(k => '<div class="lg"><span class="sw" style="background:' + CTXCOL[k] + '"></span><span>' + CTXNAME[k] + '</span><span class="n">~' + (c.parts[k] || 0).toLocaleString() + "</span></div>").join("") + "</div></div>" +
+    '<div class="card"><h5>Task</h5><div class="lg"><span>Messages sent</span><span class="n">' + c.msgs + " of " + c.allMsgs + '</span></div><div class="lg"><span>Model calls</span><span class="n">' + s.calls + '</span></div><div class="lg"><span>Actions run</span><span class="n">' + s.steps + '</span></div><div class="lg"><span>Tokens used (est.)</span><span class="n">' + s.tokens.toLocaleString() + "</span></div></div>" +
+    '<p class="muted sm" style="margin:0 4px">Older messages are trimmed from the request, but the plan, summary, reminders, memory and artifact index are always re-sent.</p>';
+}
+function renderRight() {
+  const s = cur(), {t, d} = planStats(s);
+  $("bd-plan").textContent = t ? d + "/" + t : ""; const na = Object.keys(s.artifacts).length; $("bd-art").textContent = na || ""; $("bd-notes").textContent = s.reminders.length + (s.summary ? 1 : 0) || "";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === UI.tab));
+  ["plan", "art", "notes", "ctx"].forEach(k => $("pane-" + k).classList.toggle("hidden", k !== UI.tab));
+  if (!UI.right) return;
+  if (UI.tab === "plan") renderPlan(s); else if (UI.tab === "art") renderArtifacts(s); else if (UI.tab === "notes") renderNotes(s); else renderContext(s);
+}
+
+// ---------- plugins ----------
+const PLUGINS = {};
+async function http(url, opts, useProxy) {
+  opts = opts || {};
+  if (useProxy && SET.proxy) url = SET.proxy.replace("{url}", encodeURIComponent(url));
+  const r = await fetch(url, opts); const t = await r.text(); let data; try { data = JSON.parse(t); } catch (e) { data = trunc(t); }
+  return {status: r.status, data};
+}
+window.OpenAgent = {
+  register(p) { PLUGINS[p.id] = p; },
+  rest(o) {
+    const acts = {};
+    Object.keys(o.actions).forEach(name => {
+      const a = o.actions[name];
+      acts[name] = {
+        description: a.description, args: a.args || {},
+        allowed: Object.keys(a.args || {}).concat(a.query || [], (a.path.match(/\{(\w+)\}/g) || []).map(x => x.slice(1, -1))).filter((x, i, arr) => arr.indexOf(x) === i),
+        run: (args, ctx) => {
+          const c = ctx.creds(), raw = a.raw || [];
+          const fill = s => s.replace(/\{(\w+)\}/g, (_, k) => { const v = args[k] != null ? args[k] : (c[k] != null ? c[k] : ""); return raw.indexOf(k) >= 0 ? String(v) : encodeURIComponent(v); });
+          const b = typeof o.base === "function" ? o.base(c) : o.base;
+          const q = Object.assign({}, a.defaults || {}); (a.query || []).forEach(k => { if (args[k] != null) q[k] = args[k]; });
+          const qs = Object.keys(q).length ? (a.path.indexOf("?") >= 0 ? "&" : "?") + new URLSearchParams(q) : "";
+          const hasBody = !!a.body;
+          return ctx.http(b + fill(a.path) + qs, {method: a.method || "GET", headers: Object.assign(hasBody ? {"Content-Type": "application/json"} : {}, (o.headers || (() => ({})))(c)), body: hasBody ? JSON.stringify(a.body(args)) : undefined}, !!o.proxy);
+        }
+      };
+    });
+    this.register({id: o.id, description: o.description, auth: o.auth || [], actions: acts});
+  }
+};
+async function loadPlugins() {
+  try {
+    const list = await (await fetch("plugins/index.json")).json();
+    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=9"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
+  } catch (e) { console.warn("plugins", e); }
+}
+
+// ---------- plan helpers (only the agent calls these) ----------
+const STATUSES = ["pending", "active", "done", "failed", "skipped"];
+function mkStep(x, id, deep) {
+  const o = typeof x === "string" ? {title: x} : (x || {});
+  const subsRaw = Array.isArray(o.substeps) ? o.substeps : (Array.isArray(o.subs) ? o.subs : []);
+  return {id, title: String(o.title || o.name || "Untitled").slice(0, 200), description: o.description ? String(o.description).slice(0, 600) : "", status: STATUSES.indexOf(o.status) >= 0 ? o.status : "pending", note: "", subs: deep ? [] : subsRaw.map((y, j) => mkStep(y, id + "." + (j + 1), true))};
+}
+const maxNum = arr => arr.reduce((n, x) => Math.max(n, parseInt(String(x.id).split(".").pop(), 10) || 0), 0);
+function removeStep(s, id) {
+  const top = s.plan.findIndex(x => x.id === String(id)); if (top >= 0) { s.plan.splice(top, 1); return true; }
+  for (const p of s.plan) { const i = p.subs.findIndex(x => x.id === String(id)); if (i >= 0) { p.subs.splice(i, 1); return true; } }
+  return false;
+}
+function addStep(s, a) {
+  if (!a.title) throw new Error("title required");
+  if (a.parent) {
+    const p = findStep(s, a.parent); if (!p || p.id.indexOf(".") >= 0) throw new Error("parent must be a top-level step id");
+    const sub = mkStep(a, p.id + "." + (maxNum(p.subs) + 1), true), at = a.after ? p.subs.findIndex(x => x.id === String(a.after)) : -1;
+    if (at >= 0) p.subs.splice(at + 1, 0, sub); else p.subs.push(sub);
+  } else {
+    const st = mkStep(a, String(maxNum(s.plan) + 1), false), at = a.after ? s.plan.findIndex(x => x.id === String(a.after)) : -1;
+    if (at >= 0) s.plan.splice(at + 1, 0, st); else s.plan.push(st);
+  }
+}
+const planText = s => flat(s).map(x => (x.id.indexOf(".") >= 0 ? "  " : "") + x.id + " [" + x.status + "] " + x.title).join("\n") || "(no plan)";
+
+// ---------- actions ----------
+const CORE = [
+  ["skill_list", ""],
+  ["skill_get", "name, branch?, section? (\"checklist\") — read a skill file, a branch of it, or only its checklist"],
+  ["plan_set", "steps:[{title, description?, substeps?:[{title, description?}]}] | strings — create or replace the plan"],
+  ["plan_update", "id (\"2\" or \"2.1\"), status (pending|active|done|failed|skipped), note?, title?, description? — when a step is done the next one activates automatically"],
+  ["plan_add", "title, description?, parent? (top-level step id, to add a substep), after? (id to insert after), substeps? — add at any time; ids never renumber"],
+  ["plan_remove", "id"], ["progress_get", ""],
+  ["summary_set", "text, append? — save a progress summary (optional, at milestones)"], ["summary_get", ""],
+  ["remind_set", "text, mode? (\"once\" | \"always\"), after_steps? — leave a note for your future self"], ["remind_clear", "id? (omit to clear all)"],
+  ["memory_set", "key, value"], ["memory_get", "key?"], ["memory_delete", "key"],
+  ["memory_raw", "— the automatic raw log of everything that happened (messages, actions, results) plus your memory, complete"],
+  ["artifact_create", "id, title, files:{\"path\":\"content\"}, type?, entry?, description? — create or fully replace an artifact"],
+  ["artifact_write_file", "id, path, content"], ["artifact_patch", "id, path, find, replace — replace the first exact match"],
+  ["artifact_read", "id, path? — read a file, or list files"], ["artifact_list", ""], ["artifact_delete", "id"],
+  ["artifact_open", "id — show it to the user"], ["artifact_run", "id, wait_ms? — run it in a sandbox; returns console output and errors"],
+  ["fetch", "url, method?, headers?, body?, proxy?"], ["fetch_text", "url, max_chars?, proxy? — readable text of a page"],
+  ["js", "code — async browser JavaScript, use return"], ["now", ""], ["wait", "seconds"],
+  ["notify", "message — tell the user something without stopping"], ["log", "message"], ["ask_user", "question — pause and wait for the user's reply"],
+  ["plugin_help", "plugin? — list plugins, or one plugin's actions and args"]
+];
+const CORE_REQ = {plan_set: ["steps"], plan_update: ["id"], plan_add: ["title"], plan_remove: ["id"], summary_set: ["text"], remind_set: ["text"], memory_set: ["key"], memory_delete: ["key"], skill_get: ["name"],
+  artifact_create: ["files"], artifact_write_file: ["id", "path", "content"], artifact_patch: ["id", "path", "find"], artifact_read: ["id"], artifact_delete: ["id"], artifact_open: ["id"], artifact_run: ["id"],
+  fetch: ["url"], fetch_text: ["url"], js: ["code"], wait: ["seconds"], notify: ["message"], log: ["message"], ask_user: ["question"]};
+const READ = /^(progress_get|summary_get|memory_get|memory_raw|artifact_read|artifact_list|artifact_open|artifact_run|fetch|fetch_text|js|now|wait|notify|log|ask_user|plugin_help|skill_list|skill_get)$/;
+const READ_PLUGIN = /^(get|list|search|read|me|top|item|forecast|summary|price|select|query|first|find|show|help)/i;
+const isRead = name => READ.test(name) || (name.indexOf(".") > 0 && READ_PLUGIN.test(name.split(".")[1]));
+function getArt(s, a) { const x = s.artifacts[A.slug(a.id)] || s.artifacts[a.id]; if (!x) throw new Error("No artifact \"" + a.id + "\". Existing: " + (Object.keys(s.artifacts).join(", ") || "none")); return x; }
+function touchArt(s, art) { art.updated = Date.now(); art.version++; art.lastRun = s.runId; art.type = art.type_fixed ? art.type : A.detect(art); saveAll(); ping(); if (isActive(s)) { UI.rendered = ""; renderRight(); } }
+const host = u => { try { return new URL(u).host; } catch (e) { return short(u, 30); } };
+function lab(name, a, res) {
+  a = a || {}; const q = x => "“" + short(x, 40) + "”";
+  const T = {
+    plan_set: ["Planning the work", "Created a plan" + (Array.isArray(a.steps) ? " (" + a.steps.length + " steps)" : "")],
+    plan_update: ["Updating step " + a.id, "Step " + a.id + (a.status ? " → " + a.status : " updated")],
+    plan_add: ["Adding a step", "Added " + (a.parent ? "substep " : "step ") + q(a.title)], plan_remove: ["Removing step " + a.id, "Removed step " + a.id],
+    progress_get: ["Checking progress", "Checked progress"], summary_set: ["Saving summary", "Saved summary"], summary_get: ["Reading summary", "Read summary"],
+    remind_set: ["Leaving a reminder", "Left a reminder"], remind_clear: ["Clearing reminders", "Cleared reminders"],
+    memory_set: ["Saving to memory", "Saved " + q(a.key) + " to memory"], memory_get: ["Reading memory", "Read memory"], memory_delete: ["Forgetting " + q(a.key), "Forgot " + q(a.key)], memory_raw: ["Reading raw memory", "Read raw memory"],
+    artifact_create: ["Creating artifact " + q(a.title || a.id), "Created artifact " + q(a.title || a.id)], artifact_write_file: ["Writing " + a.path, "Wrote " + a.path], artifact_patch: ["Editing " + a.path, "Edited " + a.path],
+    artifact_read: ["Reading artifact", "Read artifact"], artifact_list: ["Listing artifacts", "Listed artifacts"], artifact_delete: ["Deleting artifact", "Deleted artifact"], artifact_open: ["Opening artifact", "Opened artifact"],
+    artifact_run: ["Testing artifact", "Tested artifact" + (res && typeof res === "object" && res.errors != null ? (res.errors ? " — " + res.errors + " error" + (res.errors === 1 ? "" : "s") : " — no errors") : "")],
+    fetch: ["Fetching " + host(a.url), "Fetched " + host(a.url)], fetch_text: ["Reading " + host(a.url), "Read " + host(a.url)], js: ["Running code", "Ran code"], now: ["Checking the time", "Checked the time"],
+    wait: ["Waiting " + (a.seconds || 1) + "s", "Waited " + (a.seconds || 1) + "s"], notify: ["Sending a message", "Sent a message"], log: ["Logging", "Logged"], ask_user: ["Asking you", "Asked you"],
+    plugin_help: ["Looking up plugin actions", "Looked up plugin actions"], skill_list: ["Listing skills", "Listed skills"],
+    skill_get: ["Reading skill " + q(a.name) + (a.section ? " checklist" : a.branch ? " · " + a.branch : ""), "Read skill " + q(a.name) + (a.section ? " checklist" : a.branch ? " · " + a.branch : "")]
+  };
+  if (Object.prototype.hasOwnProperty.call(T, name)) return T[name];
+  const pp = String(name).split("."), p = PLUGINS[pp[0]], ac = p && p.actions[pp[1]];
+  if (ac) { const d = String(ac.description || pp[1]).replace(/\.$/, ""); return [pp[0] + " · " + d, pp[0] + " · " + d]; }
+  return ["Running " + name, "Ran " + name];
+}
+const ACTIONS = {
+  async skill_list() { return SKILLS.index.map(k => ({name: k.name, description: k.description, branches: skillParts(SKILLS.text[k.name] || "").filter(p => /^branch/i.test(p.title)).map(p => p.title.replace(/^branch:\s*/i, ""))})); },
+  async skill_get(a, c) { return skillGet(c.s, a); },
+  async plan_set(a, c) { const st = Array.isArray(a.steps) ? a.steps : []; if (!st.length) throw new Error("steps must be a non-empty array"); c.s.plan = st.slice(0, 40).map((x, i) => mkStep(x, String(i + 1))); advance(c.s); c.s.stall = 0; saveAll(); ping(); return planText(c.s); },
+  async plan_update(a, c) {
+    const x = findStep(c.s, a.id); if (!x) throw new Error("No step \"" + a.id + "\". Steps: " + flat(c.s).map(y => y.id).join(", "));
+    if (a.status) {
+      if (STATUSES.indexOf(a.status) < 0) throw new Error("status must be one of " + STATUSES.join(", "));
+      x.status = a.status;
+      if ((a.status === "done" || a.status === "skipped") && x.subs) x.subs.forEach(y => { if (y.status === "pending" || y.status === "active") { y.status = "skipped"; y.note = y.note || "closed with parent"; } });
+      if (a.status === "active" && x.id.indexOf(".") > 0) { const par = findStep(c.s, x.id.split(".")[0]); if (par && par.status === "pending") par.status = "active"; }
+    }
+    if (a.note != null) x.note = String(a.note).slice(0, 400); if (a.title) x.title = String(a.title); if (a.description != null) x.description = String(a.description);
+    advance(c.s); c.s.stall = 0; saveAll(); return planText(c.s);
+  },
+  async plan_add(a, c) { addStep(c.s, a); advance(c.s); saveAll(); ping(); return planText(c.s); },
+  async plan_remove(a, c) { if (!removeStep(c.s, a.id)) throw new Error("No step \"" + a.id + "\". Steps: " + flat(c.s).map(y => y.id).join(", ")); advance(c.s); saveAll(); return planText(c.s); },
+  async progress_get(a, c) { const st = planStats(c.s), all = flat(c.s); return {done: st.d, total: st.t, percent: st.t ? Math.round(st.d / st.t * 100) : 0, active: all.filter(x => x.status === "active").map(x => x.id + " " + x.title), failed: all.filter(x => x.status === "failed").map(x => x.id + " " + x.title + (x.note ? " (" + x.note + ")" : "")), plan: all.map(x => ({id: x.id, status: x.status, title: x.title, description: x.description || undefined, note: x.note || undefined}))}; },
+  async summary_set(a, c) { const t = String(a.text == null ? "" : a.text).slice(0, 4000); c.s.summary = a.append && c.s.summary ? (c.s.summary + "\n" + t).slice(-4000) : t; c.s.sumStep = c.s.steps; c.s.dirty = 0; saveAll(); ping(); return "summary saved (" + c.s.summary.length + " chars)"; },
+  async summary_get(a, c) { return c.s.summary || "(no summary saved yet)"; },
+  async remind_set(a, c) { if (!a.text) throw new Error("text required"); const r = {id: "r" + (++c.s.remSeq), text: String(a.text).slice(0, 500), mode: a.mode === "once" ? "once" : "always", dueStep: c.s.steps + Math.max(0, +a.after_steps || 0) + (a.after_steps ? 1 : 0)}; c.s.reminders.push(r); saveAll(); ping(); return "reminder " + r.id + " saved (" + r.mode + ")"; },
+  async remind_clear(a, c) { const n = c.s.reminders.length; c.s.reminders = a.id ? c.s.reminders.filter(r => r.id !== a.id) : []; saveAll(); return "cleared " + (n - c.s.reminders.length); },
+  async memory_set(a, c) { c.s.memory[a.key] = a.value; saveAll(); return "saved"; },
+  async memory_get(a, c) { return a.key ? (c.s.memory[a.key] == null ? null : c.s.memory[a.key]) : c.s.memory; },
+  async memory_delete(a, c) { delete c.s.memory[a.key]; saveAll(); return "deleted"; },
+  async memory_raw(a, c) { return {memory: c.s.memory, raw_log: c.s.journal.slice(-120).map(j => new Date(j.t).toISOString().slice(11, 19) + " " + j.k + ": " + j.v)}; },
+  async artifact_create(a, c) {
+    const s = c.s; let files = a.files; if (!files && a.content != null) { const o = {}; o[a.path || a.name || "index.html"] = a.content; files = o; }
+    if (!files || typeof files !== "object" || Array.isArray(files)) throw new Error("files must be an object like {\"index.html\":\"<!doctype html>...\"}");
+    const clean = {}; Object.keys(files).forEach(k => { clean[A.norm(k)] = typeof files[k] === "string" ? files[k] : JSON.stringify(files[k], null, 2); });
+    if (!Object.keys(clean).length) throw new Error("files is empty"); if (A.size(clean) > 700000) throw new Error("artifact too large (limit ~700 KB)");
+    const id = A.slug(a.id || a.title), ex = s.artifacts[id];
+    const art = {id, title: String(a.title || (ex && ex.title) || id).slice(0, 120), description: a.description != null ? String(a.description).slice(0, 300) : (ex ? ex.description : ""), files: clean, entry: a.entry && clean[A.norm(a.entry)] != null ? A.norm(a.entry) : A.pickEntry(clean), version: ex ? ex.version : 0, created: ex ? ex.created : Date.now(), updated: Date.now()};
+    art.type = a.type && ["html", "markdown", "svg", "javascript", "data", "code"].indexOf(a.type) >= 0 ? a.type : A.detect(art); art.type_fixed = !!(a.type && art.type === a.type);
+    s.artifacts[id] = art; touchArt(s, art);
+    if (!s.ui.some(e => e.cls === "artifact" && e.aid === id)) addUi(s, {cls: "artifact", aid: id});
+    if (isActive(s) && SET.autoOpen && !UI.right && window.innerWidth > 1100) openArtifact(id);
+    return {id, version: art.version, entry: art.entry, files: Object.keys(clean), hint: "Call artifact_run to test it."};
+  },
+  async artifact_write_file(a, c) { const art = getArt(c.s, a); if (!a.path) throw new Error("path required"); art.files[A.norm(a.path)] = String(a.content == null ? "" : a.content); if (!art.entry || art.files[art.entry] == null) art.entry = A.pickEntry(art.files); touchArt(c.s, art); return {id: art.id, version: art.version, files: Object.keys(art.files)}; },
+  async artifact_patch(a, c) {
+    const art = getArt(c.s, a), p = A.norm(a.path || ""), src = art.files[p]; if (src == null) throw new Error("No file \"" + p + "\". Files: " + Object.keys(art.files).join(", "));
+    const i = src.indexOf(String(a.find)); if (i < 0) throw new Error("`find` text not found in " + p + ". Use artifact_read to see the current content.");
+    art.files[p] = src.slice(0, i) + String(a.replace == null ? "" : a.replace) + src.slice(i + String(a.find).length); touchArt(c.s, art); return {id: art.id, version: art.version, patched: p};
+  },
+  async artifact_read(a, c) { const art = getArt(c.s, a); if (!a.path) return {id: art.id, title: art.title, entry: art.entry, files: Object.keys(art.files).map(n => ({path: n, bytes: art.files[n].length}))}; const p = A.norm(a.path); if (art.files[p] == null) throw new Error("No file \"" + p + "\""); return art.files[p]; },
+  async artifact_list(a, c) { return Object.keys(c.s.artifacts).map(k => { const x = c.s.artifacts[k]; return {id: x.id, title: x.title, type: x.type, version: x.version, files: Object.keys(x.files)}; }); },
+  async artifact_delete(a, c) { const art = getArt(c.s, a); delete c.s.artifacts[art.id]; if (UI.art === art.id) UI.art = null; UI.rendered = ""; saveAll(); return "deleted"; },
+  async artifact_open(a, c) { const art = getArt(c.s, a); if (isActive(c.s)) openArtifact(art.id); return "opened for the user"; },
+  async artifact_run(a, c) {
+    const art = getArt(c.s, a); if (!A.runnable(art)) return "This artifact type is not runnable; use artifact_read to inspect it.";
+    const logs = await A.run(art, "run" + Date.now(), +a.wait_ms || 2500, md);
+    return {errors: logs.filter(l => l.t === "error").length, console: logs.slice(0, 60), note: logs.length ? "" : "No console output."};
+  },
+  async fetch(a) { return http(a.url, {method: a.method || "GET", headers: a.headers || {}, body: a.body == null ? undefined : (typeof a.body === "string" ? a.body : JSON.stringify(a.body))}, !!a.proxy); },
+  async fetch_text(a) {
+    let url = a.url; if (a.proxy && SET.proxy) url = SET.proxy.replace("{url}", encodeURIComponent(url));
+    const r = await fetch(url); const t = await r.text(); let out = t;
+    if (/<html|<body|<!doctype/i.test(t)) { const d = new DOMParser().parseFromString(t, "text/html"); d.querySelectorAll("script,style,noscript,svg,nav,footer").forEach(x => x.remove()); out = (d.body ? d.body.textContent : t); }
+    out = out.replace(/\s+\n/g, "\n").replace(/\n{3,}/g, "\n\n").replace(/[ \t]{2,}/g, " ").trim(); const n = Math.min(+a.max_chars || 6000, 20000);
+    return {status: r.status, text: out.slice(0, n), truncated: out.length > n};
+  },
+  async js(a, c) { const AF = Object.getPrototypeOf(async function () {}).constructor; return await new AF("memory", a.code)(c.s.memory); },
+  async now() { const d = new Date(); return {iso: d.toISOString(), local: d.toString()}; },
+  async wait(a, c) { const n = Math.min(+a.seconds || 1, 300); await sleep(n * 1000, c.r, c.tok); return "waited " + n + "s"; },
+  async notify(a, c) { addUi(c.s, {cls: "final", text: String(a.message), tag: "OpenAgent"}); return "shown to user"; },
+  async log(a, c) { addUi(c.s, {cls: "step", kind: "note", text: String(a.message)}); return "logged"; },
+  async ask_user(a, c) {
+    const q = String(a.question), last = c.s.ui[c.s.ui.length - 1];
+    if (!(last && last.cls === "final" && last.text === q && last.tag === "OpenAgent asks")) addUi(c.s, {cls: "final", text: q, tag: "OpenAgent asks"});
+    setPhase(c.s, "Waiting for your reply"); refresh(c.s);
+    const ans = await new Promise(res => { c.r.pendingAsk = res; }); c.r.pendingAsk = null; return "User answered: " + ans;
+  },
+  async plugin_help(a) {
+    if (!a.plugin) return Object.keys(PLUGINS).map(id => ({plugin: id, description: PLUGINS[id].description, actions: Object.keys(PLUGINS[id].actions)}));
+    const p = PLUGINS[a.plugin]; if (!p) throw new Error("No such plugin \"" + a.plugin + "\". Available: " + Object.keys(PLUGINS).join(", "));
+    return Object.keys(p.actions).map(n => ({action: p.id + "." + n, description: p.actions[n].description, args: p.actions[n].args}));
+  }
+};
+function lev(a, b) { const m = a.length, n = b.length; if (!m) return n; if (!n) return m; let p = []; for (let j = 0; j <= n; j++) p[j] = j; for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
+function allNames() { const n = Object.keys(ACTIONS); Object.keys(PLUGINS).forEach(id => Object.keys(PLUGINS[id].actions).forEach(a => n.push(id + "." + a))); return n; }
+function suggestNames(name) { name = String(name); return allNames().map(c => ({c, d: Math.min(lev(name, c), c.indexOf(".") >= 0 ? lev(name, c.split(".")[1]) : 99)})).sort((x, y) => x.d - y.d).slice(0, 4).map(x => x.c); }
+function lookup(name) {
+  if (Object.prototype.hasOwnProperty.call(ACTIONS, name)) return {core: true};
+  const parts = String(name).split("."), p = PLUGINS[parts[0]], a = p && p.actions[parts[1]]; return a ? {p, a, pid: parts[0]} : null;
+}
+async function dispatch(s, r, tok, name, args) {
+  const f = lookup(name);
+  if (!f) {
+    const parts = String(name).split("."), p = PLUGINS[parts[0]];
+    if (p) throw new Error("Plugin \"" + parts[0] + "\" has no action \"" + parts[1] + "\". Its actions: " + Object.keys(p.actions).map(n => parts[0] + "." + n + "(" + Object.keys(p.actions[n].args || {}).join(",") + ")").join(", "));
+    throw new Error("Unknown action \"" + name + "\". Closest valid actions: " + suggestNames(name).join(", ") + ". Do not invent action names; call plugin_help to list real ones.");
+  }
+  if (f.core) {
+    const miss = (CORE_REQ[name] || []).filter(k => args[k] === undefined || args[k] === null || args[k] === "");
+    if (miss.length) { const d = CORE.filter(x => x[0] === name)[0]; throw new Error("Missing required argument(s): " + miss.join(", ") + ". Usage: " + name + "(" + (d ? d[1] : "") + ")"); }
+    return ACTIONS[name](args, {s, r, tok});
+  }
+  const c = creds(f.pid), miss = (f.p.auth || []).filter(x => !x.optional && !c[x.key]).map(x => x.key);
+  if (miss.length) throw new Error("Plugin " + f.pid + " is not configured (missing: " + miss.join(", ") + "). Use ask_user to tell the user to open Plugins and enter credentials, then continue.");
+  if (f.a.allowed) { const bad = Object.keys(args).filter(k => f.a.allowed.indexOf(k) < 0); if (bad.length) throw new Error("Unknown argument(s): " + bad.join(", ") + ". Valid arguments: " + (f.a.allowed.join(", ") || "none")); }
+  s.recent = [name].concat((s.recent || []).filter(x => x !== name)).slice(0, 10);
+  return f.a.run(args, {creds: () => c, http, tok, memory: s.memory});
+}
+
+// ---------- system prompt ----------
+function buildSystem(s) {
+  const ids = Object.keys(PLUGINS), needs = id => (PLUGINS[id].auth || []).some(f => !f.optional && !creds(id)[f.key]);
+  let plist = ids.map(id => "- " + id + ": " + PLUGINS[id].description + (needs(id) ? " [NOT CONFIGURED]" : "") + " (" + Object.keys(PLUGINS[id].actions).length + " actions)").join("\n");
+  if (plist.length > 5000) plist = ids.map(id => id + (needs(id) ? "*" : "")).join(", ") + "  (* = not configured)";
+  const recent = (s.recent || []).map(n => ({n, f: lookup(n)})).filter(x => x.f && !x.f.core).slice(0, 8);
+  const recentTxt = recent.length ? recent.map(x => "- " + x.n + "(" + Object.keys(x.f.a.args || {}).join(",") + ")" + (x.f.a.description ? " " + x.f.a.description : "")).join("\n") : "(none used yet)";
+  const core = CORE.map(x => "- " + x[0] + (x[1] ? "(" + x[1] + ")" : "()")).join("\n");
+  const skills = SKILLS.index.length ? SKILLS.index.map(k => "- " + k.name + ": " + k.description).join("\n") : "(none available)";
+  const text = "You are OpenAgent, an autonomous agent running inside a web page. You work step by step toward the user's goal until it is done. Current time: " + new Date().toString() + `.
+
+# REPLY FORMAT
+Reply with exactly ONE JSON object and nothing else:
+{"thought":"<one short sentence>","actions":[{"action":"<name>","args":{...}}],"done":false}
+- "thought" is private and short. Never put answers or results there.
+- Actions in one reply run in order and ALL their outputs come back in the next message.
+- When the goal is complete: {"thought":"","actions":[],"done":true,"final":"<answer>"}. "final" is Markdown for the user, self-contained, and mentions any artifacts you built.
+- If "done" is false you MUST include at least one action.
+
+# RULES
+1. A STATE block is appended to the end of the conversation every turn. It is the truth about your plan, progress, artifacts and recent actions. Trust it over your memory and over older messages. Do the step marked NOW.
+2. If the request needs more than one step, your first reply must call plan_set (add substeps and descriptions where useful). Keep it current: plan_update a step to done, failed or skipped (with a note) as you finish it; the next step activates automatically. Add steps any time with plan_add; ids never renumber. Do not finish while steps are open.
+3. Never invent actions, plugins, arguments, file names, ids, URLs or data. Use only names from CORE ACTIONS, RECENT PLUGIN ACTIONS, or what plugin_help returns. If unsure about a fact regarding your own work, look it up (artifact_list, artifact_read, progress_get, memory_raw) instead of guessing.
+4. Never say you did something unless an action result confirms it. If an action fails, read the error and change something. Do not repeat the same failing call.
+5. Deliverables are ARTIFACTS: complete working files, several files are fine and load together. Use classic scripts (no import/export between files), no localStorage, avoid external CDNs. Test with artifact_run and fix errors before finishing.
+6. Notes are optional: memory_set for facts, summary_set at milestones, remind_set for your future self. The app records a raw log and condenses old messages automatically, so you will not lose track.
+7. Skills are optional playbooks (below). Call skill_get when you are unsure how to do a type of task well. If you used one, check its checklist (skill_get with section "checklist") before finishing.
+8. A plugin marked [NOT CONFIGURED] needs the user: call ask_user.
+
+# SKILLS
+` + skills + `
+
+# CORE ACTIONS (complete list)
+` + core + `
+
+# PLUGINS
+Call plugin actions as "pluginId.actionName". Available plugins:
+` + plist + `
+
+RECENT PLUGIN ACTIONS (exact signatures):
+` + recentTxt + `
+
+For ANY other plugin action, first call plugin_help {"plugin":"<id>"} for the exact action names and arguments. Do not guess.
+
+# EXAMPLES
+First turn: {"thought":"Plan the work.","actions":[{"action":"plan_set","args":{"steps":[{"title":"Build the page","substeps":["HTML and CSS","JavaScript logic"]},{"title":"Test it"}]}}],"done":false}
+Finished: {"thought":"","actions":[],"done":true,"final":"I built the timer (see **Artifacts**).\\n\\n- Start, pause and reset\\n- Works on phones"}`;
+  return {text, parts: {rules: text.length - plist.length - recentTxt.length, plugins: plist.length + recentTxt.length}};
+}
+function buildFocus(s) {
+  const st = planStats(s), all = flat(s), now = currentStep(s);
+  const planTxt = s.plan.length ? "PROGRESS: " + st.d + "/" + st.t + " steps done\nPLAN:\n" + all.slice(0, 60).map(x => (x.id.indexOf(".") >= 0 ? "   " : "") + x.id + " [" + x.status + "] " + x.title + (x.description && x.status !== "done" ? " - " + short(x.description, 140) : "") + (x.note ? " (note: " + short(x.note, 120) + ")" : "")).join("\n") : "PLAN: none yet.";
+  const nowTxt = now ? "NOW: step " + now.id + " \"" + now.title + "\"" + (now.description ? " - " + short(now.description, 200) : "") + (now.note ? " (note: " + short(now.note, 120) + ")" : "") + ". Do this; when it is finished call plan_update on it." : (s.plan.length ? "NOW: every step is finished. Verify your results, then reply with done:true and the final answer." : "NOW: no plan. If the request needs more than one step, call plan_set first.");
+  const dig = s.digest ? "EARLIER WORK (auto-condensed from messages no longer shown):\n" + s.digest : "";
+  const sum = s.summary ? "SAVED SUMMARY" + (s.summary.length > 1200 ? " (preview; full: summary_get)" : "") + ":\n" + s.summary.slice(0, 1200) + (s.summary.length > 1200 ? " ..." : "") : "";
+  const log = "RECENT LOG (latest 8 of " + s.journal.length + "; everything: memory_raw):\n" + (s.journal.slice(-8).map(j => "- " + j.k + ": " + short(j.v, 150)).join("\n") || "(empty)");
+  const ak = Object.keys(s.artifacts);
+  const art = ak.length ? "ARTIFACTS:\n" + ak.map(k => { const a = s.artifacts[k]; return "- " + a.id + " \"" + a.title + "\" (" + a.type + ", v" + a.version + ", entry " + a.entry + "): " + Object.keys(a.files).map(n => n + " " + A.fmtSize(a.files[n].length)).join(", "); }).join("\n") : "ARTIFACTS: none yet";
+  const mk = Object.keys(s.memory);
+  const mem = mk.length ? "MEMORY (" + mk.length + " keys, shortened; full: memory_raw):\n" + mk.slice(0, 25).map(k => "- " + k + ": " + trunc(s.memory[k], 140)).join("\n") : "";
+  const due = s.reminders.filter(r => r.dueStep <= s.steps); s._due = due.map(r => r.id);
+  const rem = due.length ? "REMINDERS FROM YOUR PAST SELF:\n" + due.map(r => "- " + r.text).join("\n") : "";
+  const nudge = [];
+  if ((s.stall || 0) >= 8 && s.plan.length) nudge.push("You have run " + s.stall + " actions without updating the plan. Update step statuses now.");
+  if ((s.fails || 0) >= 3) nudge.push("Several actions in a row failed. Re-read the errors, check names with plugin_help, and change your approach.");
+  const text = "=== STATE (authoritative: trust this over older messages) ===\nGOAL: " + short(s.goal || "(none)", 600) + "\n" + planTxt + "\n" + nowTxt + "\n\n" + [dig, sum, art, mem, log, rem, nudge.length ? "NOTES:\n- " + nudge.join("\n- ") : ""].filter(Boolean).join("\n\n") + "\n=== END STATE ===\nReply with ONE JSON object. Continue with NOW.";
+  return {text, parts: {plan: planTxt.length + nowTxt.length, summary: dig.length + sum.length, reminders: rem.length + nudge.join("").length, memory: mem.length + log.length, artifacts: art.length}};
+}
+function normalizeReply(o) {
+  if (!o || typeof o !== "object") return null;
+  if (Array.isArray(o)) o = {actions: o};
+  if (!o.actions && o.action) o.actions = [{action: o.action, args: o.args || o.arguments || {}}];
+  if (o.actions && !Array.isArray(o.actions)) o.actions = [o.actions];
+  if (Array.isArray(o.actions)) o.actions = o.actions.map(a => {
+    if (typeof a === "string") return {action: a, args: {}};
+    if (!a || typeof a !== "object") return null;
+    let args = a.args || a.arguments || a.parameters || a.input || {};
+    if (typeof args === "string") { try { args = JSON.parse(args); } catch (e) { args = {}; } }
+    return {action: a.action || a.name || a.tool, args};
+  }).filter(a => a && a.action);
+  return o;
+}
+async function compact(s, r, tok) {
+  const big = s.ctx && s.ctx.total > SET.ctxBudget * 0.7 && s.messages.length > 10;
+  if (s.messages.length <= SET.compactAt && !big) return;
+  let rest = s.messages.slice(-(big ? 6 : 8)); while (rest.length && rest[0].role !== "user") rest.shift();
+  if (!rest.length) return;
+  const old = s.messages.slice(0, s.messages.length - rest.length); if (!old.length) return;
+  setPhase(s, "Condensing earlier steps…");
+  const logTxt = old.map(m => (m.role === "user" ? "USER/SYSTEM: " : "AGENT: ") + String(m.content).slice(0, 900)).join("\n").slice(-14000);
+  let digest = s.digest || "";
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
+    const res = await fetch(CFG.baseUrl.replace(/\/$/, "") + "/chat/completions", {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + CFG.apiKey},
+      body: JSON.stringify({model: SET.model, temperature: 0.1, messages: [{role: "system", content: "You condense an AI agent's working log into a short factual digest. Plain text, at most 220 words. Keep exact identifiers (artifact ids, file names, step ids, URLs, numbers). Cover: the goal, what has been done, key results, what failed and why, what remains. No preamble."}, {role: "user", content: (digest ? "PREVIOUS DIGEST:\n" + digest + "\n\n" : "") + "NEW LOG TO FOLD IN:\n" + logTxt}]})});
+    clearTimeout(t);
+    if (res.ok) { const j = await res.json(), c = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content; if (c && c.trim()) digest = c.trim().slice(0, 2400); }
+  } catch (e) {}
+  if (tok !== r.token) return;
+  s.digest = digest; s.messages = rest; jr(s, "condense", "folded " + old.length + " older messages into the digest"); saveAll(); if (isActive(s)) renderRight();
+}
+function extractJSON(text) {
+  text = text.replace(/```(?:json)?/gi, "");
+  for (let s = text.indexOf("{"); s !== -1; s = text.indexOf("{", s + 1)) {
+    let depth = 0, inStr = false, e2 = false;
+    for (let i = s; i < text.length; i++) {
+      const c = text[i];
+      if (inStr) { if (e2) e2 = false; else if (c === "\\") e2 = true; else if (c === '"') inStr = false; }
+      else if (c === '"') inStr = true; else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) { try { return JSON.parse(text.slice(s, i + 1)); } catch (e) { break; } }
+    }
+  }
+  return null;
+}
+
+// ---------- model call (streaming with fallback) ----------
+function toApi(tail, vision) {
+  const idx = []; tail.forEach((m, i) => { if (m.images && m.images.length) idx.push(i); });
+  const show = idx.slice(-2); let sent = 0;
+  const msgs = tail.map((m, i) => {
+    if (!m.images || !m.images.length) return {role: m.role, content: m.content};
+    if (vision && show.indexOf(i) >= 0) { sent += m.images.length; return {role: m.role, content: [{type: "text", text: m.content}].concat(m.images.map(u => ({type: "image_url", image_url: {url: u}})))}; }
+    return {role: m.role, content: m.content + (vision ? "\n[image omitted from context to save space]" : "\n[The user attached image(s), but the current model cannot view images.]")};
+  });
+  const merged = [];
+  msgs.forEach(m => { const l = merged[merged.length - 1]; if (l && l.role === m.role && typeof l.content === "string" && typeof m.content === "string") l.content += "\n\n" + m.content; else merged.push(m); });
+  return {msgs: merged, sent};
+}
+function pruneImages(s) { let n = 0; for (let i = s.messages.length - 1; i >= 0; i--) { const m = s.messages[i]; if (m.images && m.images.length) { if (++n > 2) delete m.images; } } }
+async function callModel(s, r, tok) {
+  let delay = 2000, usePlanner = !!SET.plannerModel && SET.plannerModel !== SET.model && ((!s.plan.length && s.steps === 0) || (s.fails || 0) >= 3), jsonMode = !!SET.jsonMode, temp = SET.temp;
+  while (tok === r.token) {
+    r.abortCtl = new AbortController(); const ctl = r.abortCtl; const TO = usePlanner ? 180000 : REQ_TIMEOUT;
+    let timer = setTimeout(() => ctl.abort(), TO); const bump = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), TO); };
+    r.raw = ""; r.gotFirst = false; r.gotFinal = false;
+    try {
+      const SYS = buildSystem(s), F = buildFocus(s);
+      const msgs = [{role: "system", content: SYS.text}];
+      let tail = s.messages.slice(-SET.maxCtx); while (tail.length && tail[0].role !== "user") tail = tail.slice(1);
+      const api = toApi(tail, SET.vision); msgs.push(...api.msgs);
+      const lastM = msgs[msgs.length - 1];
+      if (lastM.role === "user") { if (typeof lastM.content === "string") lastM.content += "\n\n" + F.text; else lastM.content = lastM.content.concat([{type: "text", text: F.text}]); }
+      else msgs.push({role: "user", content: F.text});
+      const convo = JSON.stringify(api.msgs.map(m => typeof m.content === "string" ? m.content : m.content[0].text)).length + api.sent * 4000;
+      const parts = {rules: tok4(SYS.parts.rules), plugins: tok4(SYS.parts.plugins), convo: tok4(convo)}; Object.keys(F.parts).forEach(k => { parts[k] = tok4(F.parts[k]); });
+      s.ctx = {parts, total: Object.keys(parts).reduce((n, k) => n + parts[k], 0), msgs: tail.length, allMsgs: s.messages.length};
+      setPhase(s, "Connecting…");
+      const body = {model: usePlanner ? SET.plannerModel : SET.model, messages: msgs}; if (temp != null) body.temperature = temp; if (jsonMode) body.response_format = {type: "json_object"}; if (SET.stream) body.stream = true;
+      const res = await fetch(CFG.baseUrl.replace(/\/$/, "") + "/chat/completions", {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + CFG.apiKey}, body: JSON.stringify(body)});
+      setPhase(s, "Waiting for model…");
+      if (res.status === 401 || res.status === 403) { const err = new Error("Auth failed (" + res.status + "). The API key or Worker origin may be wrong."); err.fatal = true; throw err; }
+      if (!res.ok) {
+        const bt = await res.text();
+        if (res.status === 400 && /image_input_unsupported/.test(bt) && api.sent) { SET.vision = false; saveSet(); toast("This model can't read images; continuing without them", "warn"); continue; }
+        if (res.status === 400 && SET.stream && /stream/i.test(bt)) { SET.stream = false; saveSet(); continue; }
+        if (res.status === 400 && jsonMode && /response_format|json_object|json mode|json_schema/i.test(bt)) { jsonMode = false; if (!usePlanner) { SET.jsonMode = false; saveSet(); } continue; }
+        if (res.status === 400 && temp != null && /temperature/i.test(bt)) { temp = null; if (!usePlanner) { SET.temp = null; saveSet(); } continue; }
+        if (usePlanner && res.status !== 429) { usePlanner = false; toast("Planning model unavailable; using the main model", "warn"); continue; }
+        throw new Error("HTTP " + res.status + " " + bt.slice(0, 160));
+      }
+      let content = "", usage = null; const ct = res.headers.get("content-type") || "";
+      if (SET.stream && /event-stream/i.test(ct) && res.body && res.body.getReader) {
+        const rd = res.body.getReader(), dec = new TextDecoder(); let buf = "";
+        for (;;) {
+          const {done, value} = await rd.read(); if (done) break; bump(); buf += dec.decode(value, {stream: true});
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+            if (line.indexOf("data:") !== 0) continue; const d = line.slice(5).trim(); if (d === "[DONE]") continue;
+            try { const j = JSON.parse(d), dl = j.choices && j.choices[0] && j.choices[0].delta; if (dl && dl.content) content += dl.content; if (j.usage) usage = j.usage; } catch (e) {}
+          }
+          r.raw = content;
+          if (!r.gotFirst && content) { r.gotFirst = true; setPhase(s, "Thinking…"); }
+          if (!r.gotFinal && /"final"\s*:\s*"/.test(content)) { r.gotFinal = true; setPhase(s, "Writing answer…"); }
+          schedLive();
+        }
+      } else { const j = await res.json(); content = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || ""; usage = j.usage; }
+      if (!content) throw new Error("Empty response");
+      s.calls++; s.tokens += (usage && usage.total_tokens) || s.ctx.total + tok4(content.length);
+      const gone = s._due || []; s.reminders = s.reminders.filter(x => !(x.mode === "once" && gone.indexOf(x.id) >= 0));
+      r.raw = ""; if (isActive(s)) renderRight();
+      return content;
+    } catch (e) {
+      r.raw = ""; if (tok !== r.token) return null; if (e.fatal) throw e;
+      const why = e.name === "AbortError" ? "no response (timeout)" : (/load failed|failed to fetch|networkerror/i.test(e.message) ? "network error, check baseUrl / proxy / ALLOWED_ORIGIN" : e.message);
+      jr(s, "error", "model call failed: " + why); setPhase(s, "Retrying in " + Math.round(delay / 1000) + "s — " + why);
+      await sleep(delay, r, tok); delay = Math.min(delay * 1.7, 60000);
+    } finally { clearTimeout(timer); }
+  }
+  return null;
+}
+
+// ---------- running actions (resumable: progress is saved in s.pending) ----------
+async function runActions(s, r, tok) {
+  const P = s.pending;
+  for (let i = P.results.length; i < P.actions.length; i++) {
+    if (tok !== r.token) return;
+    const a = P.actions[i] || {}, name = String(a.action), args = (a.args && typeof a.args === "object") ? a.args : {};
+    const L = lab(name, args);
+    const e = addUi(s, {cls: "step", kind: "action", name, args: short(JSON.stringify(args), 140), label: L[0], state: "run", detail: ""});
+    setPhase(s, L[0] + "…"); const t0 = Date.now(); let res, fail = false;
+    try { res = await dispatch(s, r, tok, name, args); }
+    catch (err) {
+      fail = true; res = {error: String(err.message || err)};
+      const f = lookup(name); if (f && !f.core) res.usage = {action: name, args: f.a.args || {}};
+      else if (f && f.core) { const d = CORE.filter(x => x[0] === name)[0]; if (d) res.usage = name + "(" + d[1] + ")"; }
+    }
+    if (tok !== r.token) return;
+    const out = trunc(res === undefined ? "ok" : res);
+    e.state = fail ? "fail" : "ok"; e.label = fail ? "Failed: " + L[0] : lab(name, args, res)[1]; e.ms = Date.now() - t0;
+    e.detail = "Input\n" + trunc(args, 1200) + "\n\nOutput\n" + out.slice(0, 2200); updateStep(s, e);
+    s.steps++; const rd = isRead(name); s.fails = fail ? (s.fails || 0) + 1 : 0; s.stall = /^plan_/.test(name) ? 0 : (s.stall || 0) + 1;
+    if (!fail && !rd) { if (name === "summary_set") s.dirty = 0; else { s.dirty++; s.chgSeq++; } }
+    P.results.push({index: i, action: name, ok: !fail, read: rd, output: out});
+    jr(s, "action", name + " " + short(JSON.stringify(args), 120) + " → " + (fail ? "ERROR " : "") + short(out, 200)); saveAll(); refresh(s);
+  }
+}
+function buildNotes(s, P) {
+  const n = [];
+  if (!s.plan.length && !s.nudgedPlan && s.steps > 2) { s.nudgedPlan = true; n.push("You have no plan yet. For multi-step work call plan_set now."); }
+  return n;
+}
+function guardFinish(s) {
+  const open = flat(s).filter(x => x.status === "pending" || x.status === "active");
+  if (s.guard >= 2) { open.forEach(x => { x.status = "skipped"; x.note = x.note || "left unfinished"; }); return false; }
+  const miss = [];
+  if (open.length) miss.push("These plan steps are still open: " + open.map(x => x.id + " " + x.title).join("; ") + ". Finish them, or mark each done, failed or skipped with plan_update (add a note). Do not claim work that was not done.");
+  if (!miss.length) return false;
+  s.guard++; s.messages.push({role: "user", content: "SYSTEM: You tried to finish, but:\n- " + miss.join("\n- ")}); jr(s, "guard", "finish blocked: " + open.length + " open step(s)"); saveAll(); return true;
+}
+function finish(s, text) { addUi(s, {cls: "final", text, tag: "done"}); jr(s, "final", text); s.running = false; s.finished = true; }
+
+// ---------- main loop ----------
+async function loop(s, resumed) {
+  const r = rt(s); if (r.looping) return;
+  const tok = ++r.token; r.looping = true; s.running = true; s.finished = false; saveAll();
+  setPhase(s, resumed ? "Resuming…" : "Starting…"); refresh(s); syncAwake();
+  try {
+    let n = 0, bad = 0;
+    while (tok === r.token && s.running) {
+      if (!s.pending) {
+        if (SET.maxSteps > 0 && n++ >= SET.maxSteps) { addUi(s, {cls: "step", kind: "note", text: "Reached the max steps limit (" + SET.maxSteps + "). Press Resume to continue."}); s.running = false; break; }
+        await compact(s, r, tok); if (tok !== r.token) break;
+        const text = await callModel(s, r, tok); if (text == null) break;
+        s.messages.push({role: "assistant", content: text}); saveAll();
+        const obj = normalizeReply(extractJSON(text));
+        if (!obj) {
+          bad++;
+          if (bad >= 2 && text.indexOf("{") < 0) { finish(s, text.trim()); break; }
+          setPhase(s, "Asking the model to fix its reply…");
+          s.messages.push({role: "user", content: "Your reply was not valid JSON. Reply with exactly one JSON object in the required format."}); continue;
+        }
+        bad = 0;
+        const actions = Array.isArray(obj.actions) ? obj.actions.filter(Boolean) : [];
+        const finalText = (obj.final != null && String(obj.final).trim()) ? String(obj.final) : (obj.thought ? String(obj.thought) : "Done.");
+        if (obj.thought && String(obj.thought).trim() && !obj.done) addUi(s, {cls: "step", kind: "think", text: String(obj.thought)});
+        if (actions.length && !s.plan.length && s.steps === 0 && !s.planPushed && !obj.done && !actions.some(x => /^(plan_set|skill_|ask_user|plugin_help|memory_)/.test(String(x.action)))) {
+          s.planPushed = true; setPhase(s, "Asking the agent to plan first…");
+          s.messages.push({role: "user", content: "Before acting, call plan_set with your steps (you may include your first actions in the same reply). If the request is trivial, answer with done:true instead."}); continue;
+        }
+        if (!actions.length) {
+          if (obj.done) { if (guardFinish(s)) continue; finish(s, finalText); break; }
+          s.messages.push({role: "user", content: "No actions given and done is false. Provide actions, or set done:true with the answer in final."}); continue;
+        }
+        s.pending = {done: !!obj.done, final: finalText, actions, results: []}; saveAll();
+      }
+      const P = s.pending;
+      await runActions(s, r, tok); if (tok !== r.token) break;
+      const notes = buildNotes(s, P);
+      s.messages.push({role: "user", content: "ACTION RESULTS:\n" + JSON.stringify(P.results) + (notes.length ? "\n\nSYSTEM NOTES:\n- " + notes.join("\n- ") : "")});
+      s.pending = null; saveAll();
+      if (P.done) { if (guardFinish(s)) continue; finish(s, P.final); break; }
+      await sleep(SET.stepDelay, r, tok);
+    }
+  } catch (e) { addUi(s, {cls: "err", text: "Stopped: " + e.message, tag: "Error"}); jr(s, "error", e.message); s.running = false; }
+  if (tok === r.token) { r.looping = false; r.raw = ""; r.phase = ""; saveAll(); refresh(s); syncAwake(); }
+}
+let wakeLock = null, booted = false;
+async function syncAwake() {
+  const any = DB.order.some(id => DB.items[id].running);
+  if (any && !wakeLock) { try { wakeLock = await navigator.wakeLock.request("screen"); } catch (e) {} }
+  else if (!any && wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+}
+function kick() { if (!booted) return; DB.order.forEach(id => { const s = DB.items[id], r = rt(s); if (s.running && !r.looping && !r.pendingAsk) loop(s, true); }); }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { wakeLock = null; syncAwake(); kick(); } });
+window.addEventListener("online", kick);
+setInterval(kick, 15000);
+
+// ---------- attachments + sending ----------
+const MAX_TEXT = 300000;
+function readImage(f) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(f), im = new Image();
+    im.onload = () => {
+      const sc = (max, q) => { const k = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k)); const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", q); };
+      const out = {data: sc(1280, 0.82), thumb: sc(96, 0.7)}; URL.revokeObjectURL(url); res(out);
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error("bad image")); }; im.src = url;
+  });
+}
+async function addFiles(list) {
+  for (const f of Array.from(list)) {
+    if (UI.att.length >= 8) { toast("Up to 8 attachments per message", "warn"); break; }
+    try {
+      if (/^image\//.test(f.type)) { const im = await readImage(f); UI.att.push({kind: "image", name: f.name || "image.jpg", size: f.size, data: im.data, thumb: im.thumb}); }
+      else {
+        if (f.size > MAX_TEXT) { toast(f.name + " is too large (text files up to 300 KB)", "err"); continue; }
+        const u8 = new Uint8Array(await f.arrayBuffer());
+        if (u8.slice(0, 2000).indexOf(0) >= 0) { toast(f.name + ": only images and text files are supported", "err"); continue; }
+        UI.att.push({kind: "text", name: f.name, size: f.size, text: new TextDecoder("utf-8").decode(u8)});
+      }
+    } catch (e) { toast("Couldn't read " + (f.name || "file"), "err"); }
+  }
+  renderTray(); updateSend();
+}
+function renderTray() {
+  const t = $("tray"); t.innerHTML = ""; t.classList.toggle("hidden", !UI.att.length);
+  UI.att.forEach((a, i) => {
+    const c = el("div", "achip", (a.kind === "image" ? '<img alt="">' : '<span class="fi">' + I("file", 16) + "</span>") + '<span class="an"></span><span class="as"></span><button class="ax" title="Remove">' + I("x", 13) + "</button>");
+    if (a.kind === "image") c.querySelector("img").src = a.thumb;
+    c.querySelector(".an").textContent = a.name; c.querySelector(".as").textContent = A.fmtSize(a.size || 0);
+    c.querySelector(".ax").onclick = () => { UI.att.splice(i, 1); renderTray(); updateSend(); }; t.appendChild(c);
+  });
+}
+function uploadArtifact(s, a) {
+  let id = A.slug(a.name), n = 1; while (s.artifacts[id] && !s.artifacts[id].uploaded) id = A.slug(a.name) + "-" + (++n);
+  const path = A.norm(a.name) || "file.txt", files = {}; files[path] = a.text;
+  const art = {id, title: a.name, description: "Uploaded by the user", files, entry: path, version: 1, created: Date.now(), updated: Date.now(), uploaded: true}; art.type = A.detect(art); s.artifacts[id] = art; ping(); return id;
+}
+function send(text) {
+  const inp = $("input"), s = cur(), r = rt(s); const typed = (text || inp.value).trim(), att = UI.att.slice();
+  if (!typed && !att.length) return;
+  if (inp.value.trim() === typed) { inp.value = ""; inp.style.height = "auto"; }
+  UI.att = []; renderTray();
+  let content = typed || "(see attached files)"; const images = [], meta = [];
+  att.forEach(a => {
+    if (a.kind === "image") { images.push(a.data); meta.push({name: a.name, kind: "image", thumb: a.thumb}); content += "\n[Attached image: " + a.name + "]"; }
+    else { const id = uploadArtifact(s, a); meta.push({name: a.name, kind: "text"}); content += "\n\n[Attached file: " + a.name + " (" + a.text.length + " chars), saved as artifact \"" + id + "\"]\n```\n" + a.text.slice(0, 12000) + (a.text.length > 12000 ? "\n... [truncated; use artifact_read for the rest]" : "") + "\n```"; }
+  });
+  if (!s.goal) { s.goal = typed || (att[0] && att[0].name) || "Task"; s.title = String(s.goal).slice(0, 40); }
+  stick = true; addUi(s, {cls: "user", text: typed, files: meta}); jr(s, "user", typed + (meta.length ? " [+" + meta.length + " file(s): " + meta.map(m => m.name).join(", ") + "]" : ""));
+  if (r.pendingAsk) { r.pendingAsk(content); return; }
+  s.messages.push({role: "user", content: r.looping ? "USER INTERJECTION: " + content : content, images: images.length ? images : undefined});
+  pruneImages(s); s.finished = false; saveAll();
+  if (!r.looping) { s.runId++; s.guard = 0; loop(s, false); }
+}
+function stop(s) {
+  const r = rt(s); r.token++; r.looping = false; s.running = false; if (r.abortCtl) r.abortCtl.abort(); if (r.pendingAsk) r.pendingAsk("(stopped)");
+  s.ui.forEach(e => { if (e.cls === "step" && e.state === "run") { e.state = "fail"; e.label = "Stopped: " + e.label; if (isActive(s)) renderStep(e); } });
+  r.raw = ""; r.phase = ""; addUi(s, {cls: "step", kind: "note", text: "Stopped."}); saveAll(); refresh(s); syncAwake();
+}
+function resume(s) { if (!s.pending) s.messages.push({role: "user", content: "Continue working on the goal."}); s.runId++; s.guard = 0; loop(s, true); }
+function exportLog() {
+  const s = cur(), blob = new Blob([JSON.stringify(s, null, 2)], {type: "application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "openagent-" + s.id + ".json"; document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ---------- modals ----------
+function modal(title, body, onSave) {
+  const o = el("div", "overlay");
+  o.innerHTML = '<div class="modal" role="dialog"><h3></h3><div class="mb"></div><div class="mf"><button class="btn ghost" data-c>Cancel</button><button class="btn" data-s>Save</button></div></div>';
+  o.querySelector("h3").textContent = title; o.querySelector(".mb").innerHTML = body;
+  const close = () => { o.remove(); document.removeEventListener("keydown", kd); }, kd = e => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", kd);
+  o.addEventListener("click", e => { if (e.target === o) close(); const b = e.target.closest(".segc button"); if (b) { b.parentNode.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); } });
+  o.querySelector("[data-c]").onclick = close; o.querySelector("[data-s]").onclick = () => { onSave(o); close(); }; document.body.appendChild(o);
+}
+function openSettings() {
+  const seg = (name, vals, v0) => '<div class="segc" data-seg="' + name + '">' + vals.map(v => '<button type="button" data-v="' + v + '" class="' + (v === v0 ? "on" : "") + '">' + v[0].toUpperCase() + v.slice(1) + "</button>").join("") + "</div>";
+  const sw = (name, label, desc, on) => '<label class="swrow"><span><b>' + label + "</b><small>" + desc + '</small></span><input type="checkbox" name="' + name + '"' + (on ? " checked" : "") + '><i class="swi"></i></label>';
+  modal("Settings",
+    '<div class="sgrp">Model</div><label>Model ID</label><input name="model" value="' + esc(SET.model) + '" autocapitalize="off" autocorrect="off">' +
+    sw("stream", "Stream responses", "Shows the agent's thinking and answer as it is written.", SET.stream) + sw("vision", "Send images to the model", "Turns itself off if the model rejects images.", SET.vision) +
+    '<label>Planning model (first turn and after repeated failures; leave blank to turn off)</label><input name="plannerModel" value="' + esc(SET.plannerModel || "") + '" autocapitalize="off" autocorrect="off">' +
+    '<div class="two"><div><label>Temperature</label><input name="temp" type="number" inputmode="decimal" step="0.1" min="0" max="2" value="' + (SET.temp == null ? "" : SET.temp) + '"></div><div><label>Condense after (messages)</label><input name="compactAt" type="number" inputmode="numeric" min="10" value="' + SET.compactAt + '"></div></div>' +
+    sw("jsonMode", "Request JSON replies", "Makes the model return clean JSON when it supports it. Turns itself off if rejected.", SET.jsonMode) +
+    '<div class="sgrp">Agent</div><div class="two"><div><label>Max steps per run</label><input name="maxSteps" type="number" inputmode="numeric" min="0" value="' + SET.maxSteps + '"></div><div><label>Step delay (ms)</label><input name="stepDelay" type="number" inputmode="numeric" min="0" value="' + SET.stepDelay + '"></div>' +
+    '<div><label>Messages per request</label><input name="maxCtx" type="number" inputmode="numeric" min="6" value="' + SET.maxCtx + '"></div><div><label>Context budget (tokens)</label><input name="ctxBudget" type="number" inputmode="numeric" min="2000" value="' + SET.ctxBudget + '"></div></div>' +
+    sw("autoOpen", "Open Workspace for new artifacts", "Slides the panel open when the agent builds something (wide screens).", SET.autoOpen) +
+    '<div class="sgrp">Network</div><label>CORS proxy for plugins (use {url})</label><input name="proxy" value="' + esc(SET.proxy) + '" placeholder="https://my-worker.example.com/?u={url}" autocapitalize="off" autocorrect="off">' +
+    '<div class="sgrp">Appearance</div>' + seg("theme", ["light", "dark", "auto"], SET.theme),
+    o => {
+      const g = n => o.querySelector("[name=" + n + "]").value, ck = n => o.querySelector("[name=" + n + "]").checked;
+      SET = {model: g("model") || CFG.model, maxSteps: +g("maxSteps") || 0, stepDelay: +g("stepDelay") || 0, maxCtx: Math.max(6, +g("maxCtx") || 40), ctxBudget: Math.max(2000, +g("ctxBudget") || 32000), proxy: g("proxy"), theme: o.querySelector("[data-seg=theme] .on").dataset.v, vision: ck("vision"), stream: ck("stream"), autoOpen: ck("autoOpen"), plannerModel: g("plannerModel").trim(), temp: g("temp") === "" ? null : +g("temp"), compactAt: Math.max(10, +g("compactAt") || 24), jsonMode: ck("jsonMode")};
+      saveSet(); applyTheme(); $("modelname").textContent = SET.model; renderRight(); toast("Settings saved");
+    });
+}
+function openPlugins() {
+  const all = allCreds();
+  const body = Object.keys(PLUGINS).map(id => { const p = PLUGINS[id]; return "<details><summary><b>" + esc(id) + '</b><span class="muted" style="font-size:13px"> ' + esc(p.description) + "</span></summary>" +
+    ((p.auth || []).map(f => "<label>" + esc(f.label || f.key) + (f.optional ? " (optional)" : "") + '</label><input type="password" autocomplete="off" autocapitalize="off" data-p="' + esc(id) + '" data-k="' + esc(f.key) + '" value="' + esc((all[id] || {})[f.key]) + '">').join("") || '<p class="muted">No setup needed.</p>') + "</details>"; }).join("");
+  modal("Plugins", '<p class="muted">Credentials are stored only in this browser and shared by all tasks.</p>' + body, o => {
+    const out = {}; o.querySelectorAll("input[data-p]").forEach(i => { if (i.value) { (out[i.dataset.p] = out[i.dataset.p] || {})[i.dataset.k] = i.value.trim(); } });
+    localStorage.setItem(LS_CRED, JSON.stringify(out)); toast("Plugins saved");
+  });
+}
+function applyTheme() {
+  let t = SET.theme; if (t === "auto") t = (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", t);
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "dark" ? "#262624" : "#faf9f5";
+  const tb = $("btnTheme"); if (tb) tb.innerHTML = I(t === "dark" ? "sun" : "moon", 19);
+}
+
+// ---------- init ----------
+async function init() {
+  OAIcon.hydrate(document); applyTheme();
+  const h = new Date().getHours();
+  $("greet").textContent = h < 5 ? "Burning the midnight oil?" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  $("modelname").textContent = SET.model; $("modelchip").onclick = openSettings;
+  setLeft(window.innerWidth > 820);
+  $("btnLeft").onclick = () => setLeft(true); $("btnLeftClose").onclick = () => setLeft(false); $("scrimL").onclick = () => setLeft(false);
+  $("btnRight").onclick = () => setRight(!UI.right); $("btnRightClose").onclick = () => setRight(false); $("scrimR").onclick = () => setRight(false);
+  $("btnWide").onclick = () => { document.body.style.removeProperty("--rw"); UI.autoWide = false; document.body.classList.toggle("wide"); };
+  document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { UI.tab = b.dataset.tab; renderRight(); });
+  $("btnSend").onclick = () => { if (cur().running && !$("input").value.trim() && !UI.att.length) stop(cur()); else send(); };
+  $("btnResume").onclick = () => resume(cur()); $("btnReset").onclick = newSession;
+  $("btnExport").onclick = exportLog; $("btnSettings").onclick = openSettings; $("btnPlugins").onclick = openPlugins;
+  const inp = $("input");
+  inp.addEventListener("input", () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 200) + "px"; updateSend(); });
+  inp.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  const sg = ["Build a small, polished web app (for example a pomodoro timer) as a multi-file artifact I can run in the preview.", "Summarize the top 5 Hacker News stories and save the summary as a markdown artifact.", "Get the current weather for Chicago and present it as a small HTML artifact.", null];
+  document.querySelectorAll(".sg").forEach((b, i) => b.onclick = () => { if (sg[i]) send(sg[i]); else $("file").click(); });
+  $("btnAttach").onclick = () => $("file").click();
+  $("file").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
+  inp.addEventListener("paste", e => { const fs = Array.from((e.clipboardData && e.clipboardData.files) || []); if (fs.length) { e.preventDefault(); addFiles(fs); } });
+  const cp = $("composer");
+  ["dragenter", "dragover"].forEach(n => cp.addEventListener(n, e => { e.preventDefault(); cp.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach(n => cp.addEventListener(n, e => { e.preventDefault(); cp.classList.remove("drag"); }));
+  cp.addEventListener("drop", e => { if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+  $("strip").onclick = () => { UI.tab = "plan"; setRight(true); };
+  $("ttl").onclick = () => { const s = cur(), n = prompt("Rename task", s.title); if (n && n.trim()) { s.title = n.trim().slice(0, 60); saveAll(); paint(); renderSessions(); } };
+  $("btnTheme").onclick = () => { const dark = document.documentElement.getAttribute("data-theme") === "dark"; SET.theme = dark ? "light" : "dark"; saveSet(); applyTheme(); };
+  const sc = $("scroll");
+  sc.addEventListener("scroll", () => { const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140; stick = near; $("toBottom").classList.toggle("hidden", near); });
+  $("toBottom").onclick = () => { stick = true; sc.scrollTop = sc.scrollHeight; };
+  const copyCode = e => { const b = e.target.closest("[data-cc]"); if (!b) return; const code = b.closest(".cb").querySelector("code").textContent; try { navigator.clipboard.writeText(code); b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1400); } catch (x) {} };
+  $("log").addEventListener("click", copyCode); $("liveAns").addEventListener("click", copyCode);
+  document.addEventListener("keydown", e => {
+    const m = e.metaKey || e.ctrlKey;
+    if (m && e.key.toLowerCase() === "k") { e.preventDefault(); newSession(); } else if (m && e.key === ".") { e.preventDefault(); setRight(!UI.right); }
+    else if (e.key === "Escape") { const f = document.querySelector(".fsov"); if (f) f.remove(); }
+  });
+  (() => {
+    const hd = $("rsz"); let drag = false;
+    hd.addEventListener("pointerdown", e => { if (window.innerWidth <= 1100) return; drag = true; hd.setPointerCapture(e.pointerId); document.body.classList.add("resizing"); });
+    hd.addEventListener("pointermove", e => { if (!drag) return; document.body.style.setProperty("--rw", Math.min(Math.max(window.innerWidth - e.clientX, 320), Math.round(window.innerWidth * 0.7)) + "px"); });
+    const end = () => { drag = false; document.body.classList.remove("resizing"); }; hd.addEventListener("pointerup", end); hd.addEventListener("pointercancel", end);
+  })();
+  DB.order.forEach(id => { const s = DB.items[id]; if (s.running) rt(s).phase = "Resuming…"; });
+  renderLog(); scrollDown(true); paint(); renderSessions(); renderRight();
+  await Promise.all([loadPlugins(), loadSkills()]);
+  renderRight(); booted = true;
+  DB.order.forEach(id => { const s = DB.items[id]; if (s.running) loop(s, true); });
+}
+init();
+})();
