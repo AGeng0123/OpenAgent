@@ -1,0 +1,12 @@
+<button onclick="t()">Test</button><pre id="o"></pre>
+<script>
+async function t(){
+  o.textContent="working...";
+  try{
+    const r=await fetch("https://www.freeai.com/api/v1/chat/completions",{method:"POST",
+      headers:{"Content-Type":"application/json","Authorization":"Bearer YOUR_KEY"},
+      body:JSON.stringify({model:"auto/coding:free",messages:[{role:"user",content:"hi"}]})});
+    o.textContent=r.status+"\n"+(await r.text()).slice(0,500);
+  }catch(e){o.textContent="FAILED: "+e.message}
+}
+</script>
