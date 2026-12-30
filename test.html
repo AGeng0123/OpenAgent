@@ -1,10 +1,11 @@
 <button onclick="t()">Test</button><pre id="o"></pre>
 <script>
+const W="https://openagent.andygeng2023.workers.dev";
 async function t(){
   o.textContent="working...";
   try{
-    const r=await fetch("https://www.freeai.com/api/v1/chat/completions",{method:"POST",
-      headers:{"Content-Type":"application/json","Authorization":"Bearer YOUR_KEY"},
+    const r=await fetch(W+"/chat/completions",{method:"POST",
+      headers:{"Content-Type":"application/json"},
       body:JSON.stringify({model:"auto/coding:free",messages:[{role:"user",content:"hi"}]})});
     o.textContent=r.status+"\n"+(await r.text()).slice(0,500);
   }catch(e){o.textContent="FAILED: "+e.message}
