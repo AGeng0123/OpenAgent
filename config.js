@@ -1,6 +1,6 @@
 window.OPENAGENT_CONFIG = {
   apiKey: "unused",
-  baseUrl: "https://openagent.YOURNAME.workers.dev",
+  baseUrl: "https://openagent.andygeng2023.workers.dev",
   model: "auto/coding:free",
   proxy: ""
 };
