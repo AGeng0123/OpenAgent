@@ -1,0 +1,18 @@
+[
+ {
+  "name": "general",
+  "description": "Working method for any task: scoping, planning, verifying, answering honestly."
+ },
+ {
+  "name": "coding",
+  "description": "Building web apps, games, scripts and tools as multi-file artifacts that run in the preview."
+ },
+ {
+  "name": "research",
+  "description": "Finding facts with fetch/fetch_text/plugins and reporting only what the sources say."
+ },
+ {
+  "name": "writing",
+  "description": "Documents, summaries, emails and reports delivered as markdown artifacts."
+ }
+]
