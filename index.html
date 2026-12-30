@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OpenAgent</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell">
+  <aside id="side">
+    <div class="side-top">
+      <div class="brand"><span class="logo">◈</span> OpenAgent</div>
+      <button id="btnReset" class="newbtn">＋ New task</button>
+    </div>
+    <nav>
+      <button id="btnPlugins">⌘ Plugins</button>
+      <button id="btnExport">⇩ Export session</button>
+      <button id="btnSettings">⚙ Settings</button>
+    </nav>
+    <section><h4>Connected plugins</h4><div id="plist"></div></section>
+    <section><h4>Memory</h4><pre id="mem" class="mem">(empty)</pre></section>
+    <section class="foot"><div id="stats" class="muted"></div></section>
+  </aside>
+  <div class="mainwrap">
+    <header>
+      <button id="btnSide" class="icon" title="Toggle sidebar">☰</button>
+      <span id="status" class="pill idle">idle</span>
+      <span id="steps" class="muted">step 0</span>
+      <div class="spacer"></div>
+      <button id="btnStop" class="stop hidden">■ Stop</button>
+      <button id="btnResume" class="resume hidden">▶ Resume</button>
+    </header>
+    <main>
+      <div id="log"></div>
+      <div id="empty" class="hero">
+        <h1 id="greet">Hello</h1>
+        <p class="sub">Give OpenAgent a goal. It works step by step, uses tools, and keeps going until it's done.</p>
+      </div>
+      <div class="composer-wrap">
+        <div class="box">
+          <textarea id="input" rows="1" placeholder="Ask OpenAgent to do something..."></textarea>
+          <div class="boxrow">
+            <span class="hint muted">Enter to send · Shift+Enter for new line</span>
+            <button id="btnSend" class="send" title="Send">↑</button>
+          </div>
+        </div>
+        <div id="suggest" class="suggest">
+          <button class="chip">Check the weather in Chicago and save a summary to a file</button>
+          <button class="chip">Summarize the top 5 Hacker News stories</button>
+          <button class="chip">List open issues in a GitHub repo I name</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+<script src="config.js?v=3"></script>
+<script src="app.js?v=3"></script>
+</body>
+</html>
