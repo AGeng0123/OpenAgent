@@ -9,6 +9,14 @@ A static web app (GitHub Pages) that turns a chat-completions API into a long-ru
 
 Run the smoke test (no browser needed): `node tests/smoke.js`. Browser test of the preview bridge (needs Playwright): `python tests/e2e_preview.py`. It drives the real app code with a fake model: prose replies, multi-step plans, JSON repair, parallel reads, repeated-call blocking, edit-and-resend, agents, projects and permissions.
 
+## UnoRouter free models
+The model picker lists UnoRouter's `:free` models next to the built-in ones. The Worker holds the key and refuses any paid model.
+
+1. `cd worker && npx wrangler secret put UNOROUTER_API_KEY`
+2. `npx wrangler deploy`
+
+Each free model allows about one request a minute. "auto-rotate free" (`unorouter/auto`) switches to another model when one is busy; a single chosen model waits its turn. Some providers keep or train on prompts, and UnoRouter asks for your consent before using them.
+
 ## Using it
 - **Modes**: tick any of Search, Research, Code, Build (none = Auto). Each active mode loads `skills/mode-*.md` into the instructions and its checklist is re-shown every turn; the agent must review the checklists once before it may finish.
 - **Every turn** the model gets a STATE block: step counter, goal, plan with the NOW step, overall summary, a raw log of the current request, artifacts, memory, reminders, new user messages sent mid-run, the active agent and project, then `skills/turn.md` ("you write the next reply now").
@@ -34,7 +42,7 @@ Run the smoke test (no browser needed): `node tests/smoke.js`. Browser test of t
 - `index.html`, `style.css`, `app.js`, `repo.js`, `artifacts.js`, `icons.js`, `config.js`
 - `plugins/*.js` + `plugins/index.json` + `plugins/details.json`: connectors. Use `OpenAgent.rest({...})` or `OpenAgent.register({...})`.
 - `skills/`: `turn.md`, `mode-*.md` (always applied), and optional playbooks the agent can read with `skill_get` (listed in `skills/index.json`).
-- `worker/`: Cloudflare Worker that holds the free API key and proxies requests.
+- `worker/`: Cloudflare Worker that holds the free API keys and proxies requests.
 - `tests/smoke.js`: logic smoke test.
 
 ## Core actions

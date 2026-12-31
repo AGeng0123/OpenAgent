@@ -377,7 +377,9 @@ main:not(.chatting){overflow-y:auto;justify-content:safe center}
 .menu-pop.right-pop{left:auto;width:280px;max-width:calc(100% - 16px);bottom:48px}
 .menu-pop button{display:flex;align-items:baseline;gap:10px;width:100%;padding:8px 10px;text-align:left;border-radius:8px;font-size:14px}
 .menu-pop button small{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.menu-pop button.on,.menu-pop button:hover{background:var(--soft)}
+.menu-pop button span{min-width:0;overflow-wrap:anywhere}
+.menu-pop.right-pop button small{margin-left:auto;flex:0 0 auto}
+.menu-pop.right-pop button.on,.menu-pop button.on,.menu-pop button:hover{background:var(--soft)}
 main:not(.chatting) #slash{bottom:auto;top:calc(100% + 8px);max-height:240px}
 .turn-sep,.msg-user~.msg-user{border-top:1px solid var(--line);padding-top:30px}
 .afiles{justify-content:flex-start}
