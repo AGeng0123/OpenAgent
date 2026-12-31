@@ -1,0 +1,462 @@
+{
+ "repo": {
+  "title": "Repository",
+  "tagline": "Read, edit and open pull requests on a GitHub repository.",
+  "about": "Lets the agent open one GitHub repository at a time, explore it (tree, search, outline), read files, make edits in a local working copy inside this browser, review the diff, and finally commit those changes to a new branch with a pull request. Nothing is written to GitHub until the commit step.",
+  "can": [
+   "Browse the file tree and search code",
+   "Read files and outlines",
+   "Edit files in a staged working copy and show the diff",
+   "Commit the staged changes to a branch and open a pull request (asks first)"
+  ],
+  "care": [
+   "It cannot run the repository's code or tests, so it should never claim they passed.",
+   "Commits and pull requests change your repository, so they always ask for approval unless you turn that off.",
+   "Use a token with access to only the repositories you want it to touch."
+  ],
+  "setup": "Add a GitHub personal access token under Credentials. For public repositories, reading works without one."
+ },
+ "search": {
+  "title": "Web facts search",
+  "tagline": "Look up named people, places and things with cited results.",
+  "about": "Searches Wikidata for the entity you name and attaches a Wikipedia summary. Each result gets a citation number the agent can use in its answer. Search a name (for example a person or a city), not a full question.",
+  "can": [
+   "Find entities by name",
+   "Return a short summary and key facts",
+   "Number the sources so answers can cite them"
+  ],
+  "care": [
+   "Works best with names. For questions about current events, combine it with fetching pages."
+  ],
+  "setup": "No setup or key needed."
+ },
+ "github": {
+  "title": "GitHub",
+  "tagline": "Repositories, issues, pull requests and code search.",
+  "about": "Talks to the GitHub REST API with your personal access token. It can list your repositories, read repository details and files, list issues, pull requests and commits, and search code and repositories. It can also open issues and post comments.",
+  "can": [
+   "Read repository info, files, issues, pull requests and commits",
+   "Search code and repositories",
+   "Create issues and comment (asks first)"
+  ],
+  "care": [
+   "Creating issues and comments is visible to others, so those actions ask first by default.",
+   "Prefer a fine-grained token limited to specific repositories."
+  ],
+  "setup": "Create a personal access token on GitHub and paste it under Credentials."
+ },
+ "github_write": {
+  "title": "GitHub file commits",
+  "tagline": "Create or update a single file with a commit.",
+  "about": "Reads a file from a repository and can write new content to a path, creating a commit. Useful for small, direct changes. For multi-file work with a diff and pull request, use the Repository connector instead.",
+  "can": [
+   "Read a file at a given ref",
+   "Create or update one file with a commit message (asks first)"
+  ],
+  "care": [
+   "Each write is a real commit on the branch you name. Check the branch before approving."
+  ],
+  "setup": "Uses the same GitHub token as the GitHub connector."
+ },
+ "supabase": {
+  "title": "Supabase",
+  "tagline": "Read and change rows in your Supabase database.",
+  "about": "Calls your project's PostgREST API: select rows with filters, insert, update, upsert and delete, and call stored functions. Access is whatever the key you provide allows.",
+  "can": [
+   "Select rows with filters",
+   "Insert, update, upsert and delete rows (asks first)",
+   "Call database functions (asks first)"
+  ],
+  "care": [
+   "A service_role key bypasses row-level security, so use the anon key when you can.",
+   "Deleting and updating can be destructive. Keep approvals on."
+  ],
+  "setup": "Enter your project URL (https://xxx.supabase.co) and a key under Credentials."
+ },
+ "files": {
+  "title": "Browser files",
+  "tagline": "A small virtual file store that survives across threads.",
+  "about": "Gives the agent simple file storage inside this browser: write, append, read, list, delete and download files. It is separate from artifacts and is kept in this browser's storage, so it is private to this device.",
+  "can": [
+   "Write, append and read text files",
+   "List and delete files",
+   "Download a file to your computer"
+  ],
+  "care": [
+   "Stored in browser storage; clearing site data deletes it."
+  ],
+  "setup": "No setup needed."
+ },
+ "wikipedia": {
+  "title": "Wikipedia",
+  "tagline": "Search articles and read summaries.",
+  "about": "Uses the public Wikipedia API to search for articles and fetch page summaries. Good for background knowledge on a topic.",
+  "can": [
+   "Search articles",
+   "Fetch a summary of a page"
+  ],
+  "care": [
+   "Wikipedia can be out of date or incomplete; the agent should cite it and cross-check important facts."
+  ],
+  "setup": "No key needed."
+ },
+ "hackernews": {
+  "title": "Hacker News",
+  "tagline": "Top stories and items from Hacker News.",
+  "about": "Reads the official Hacker News API for the current top stories and individual items such as stories and comments.",
+  "can": [
+   "List top stories",
+   "Read an item by id"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "weather": {
+  "title": "Weather",
+  "tagline": "Forecasts from Open-Meteo.",
+  "about": "Gets a forecast for a latitude and longitude from the free Open-Meteo service. Pair it with the Geocode connector to turn a place name into coordinates.",
+  "can": [
+   "Fetch current conditions and a forecast for coordinates"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "geocode": {
+  "title": "Geocode",
+  "tagline": "Turn a place name into coordinates.",
+  "about": "Uses the Open-Meteo geocoding service to find latitude, longitude and country for a place name.",
+  "can": [
+   "Search places by name"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "crypto": {
+  "title": "Crypto prices",
+  "tagline": "Prices from CoinGecko.",
+  "about": "Looks up current prices for coins in the currencies you choose, using CoinGecko's public API. Prices are a snapshot and the free endpoint is rate limited.",
+  "can": [
+   "Get prices for one or more coins"
+  ],
+  "care": [
+   "Not financial advice; prices change quickly and may be delayed."
+  ],
+  "setup": "No key needed."
+ },
+ "discord": {
+  "title": "Discord webhook",
+  "tagline": "Post a message to a Discord channel.",
+  "about": "Sends a message to the channel linked to the webhook URL you provide. It can only post to that one channel.",
+  "can": [
+   "Post a message to the webhook's channel (asks first)"
+  ],
+  "care": [
+   "Messages are public to the channel's members, so every post asks first by default."
+  ],
+  "setup": "Create a webhook in the Discord channel settings and paste its URL under Credentials."
+ },
+ "notion": {
+  "title": "Notion",
+  "tagline": "Search, read and create Notion pages.",
+  "about": "Uses the Notion API with an integration token. It only sees pages and databases you have shared with that integration. Browsers cannot call the Notion API directly, so it needs a CORS proxy.",
+  "can": [
+   "Search pages and databases",
+   "Read a page",
+   "Query a database",
+   "Create a page (asks first)"
+  ],
+  "care": [
+   "Needs a CORS proxy set under Settings > Network, and the proxy must allow api.notion.com."
+  ],
+  "setup": "Create an internal integration in Notion, share pages with it, and paste the token under Credentials."
+ },
+ "wikidata": {
+  "title": "Wikidata",
+  "tagline": "Structured facts and SPARQL queries.",
+  "about": "Reads structured properties for an entity id such as Q42, or runs a SPARQL query against Wikidata for lists and relations.",
+  "can": [
+   "Get facts for an entity id",
+   "Run SPARQL queries"
+  ],
+  "care": [
+   "SPARQL can return large results and may time out on broad queries."
+  ],
+  "setup": "No key needed."
+ },
+ "openalex": {
+  "title": "OpenAlex",
+  "tagline": "Search scholarly papers.",
+  "about": "Searches the OpenAlex index of scholarly works and returns titles, authors, years and citation counts.",
+  "can": [
+   "Search papers by keyword"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "crossref": {
+  "title": "Crossref",
+  "tagline": "DOI and publication metadata.",
+  "about": "Looks up publications and DOIs through Crossref, returning titles, authors, journals and dates.",
+  "can": [
+   "Search works and metadata"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "books": {
+  "title": "Open Library",
+  "tagline": "Search books and authors.",
+  "about": "Searches Open Library for books, authors and editions.",
+  "can": [
+   "Search books"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "dictionary": {
+  "title": "Dictionary",
+  "tagline": "Definitions and related words.",
+  "about": "Fetches English definitions and finds words related by meaning.",
+  "can": [
+   "Define a word",
+   "Find related words"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "places": {
+  "title": "Places",
+  "tagline": "Place and address lookup (OpenStreetMap).",
+  "about": "Uses OpenStreetMap's Nominatim service to find places and addresses. The public service asks for light usage.",
+  "can": [
+   "Search places and addresses"
+  ],
+  "care": [
+   "Heavy use may be rate limited."
+  ],
+  "setup": "No key needed."
+ },
+ "money": {
+  "title": "Exchange rates",
+  "tagline": "Currency conversion via the ECB.",
+  "about": "Converts amounts between currencies using reference rates from the European Central Bank (through Frankfurter). Rates are daily reference rates, not live trading prices.",
+  "can": [
+   "Convert an amount between two currencies"
+  ],
+  "care": [
+   "Daily reference rates; not suitable for trading."
+  ],
+  "setup": "No key needed."
+ },
+ "worldbank": {
+  "title": "World Bank",
+  "tagline": "Country indicators.",
+  "about": "Fetches indicator series such as population or GDP for a country from the World Bank API.",
+  "can": [
+   "Get an indicator for a country"
+  ],
+  "care": [
+   "Data is published with a delay; check the year in the result."
+  ],
+  "setup": "No key needed."
+ },
+ "earthquakes": {
+  "title": "Earthquakes",
+  "tagline": "Recent earthquakes from USGS.",
+  "about": "Reads the USGS earthquake feed for recent events above a magnitude you choose.",
+  "can": [
+   "List recent earthquakes"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "npm": {
+  "title": "npm",
+  "tagline": "Package info, search and downloads.",
+  "about": "Looks up npm packages: metadata and latest versions, search, and download counts.",
+  "can": [
+   "Get package info",
+   "Search packages",
+   "Get download counts"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "pypi": {
+  "title": "PyPI",
+  "tagline": "Python package info.",
+  "about": "Reads package metadata and versions from the Python Package Index.",
+  "can": [
+   "Get package info"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "crates": {
+  "title": "crates.io",
+  "tagline": "Search Rust crates.",
+  "about": "Searches the crates.io registry for Rust packages.",
+  "can": [
+   "Search crates"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "security": {
+  "title": "Vulnerability check",
+  "tagline": "Known vulnerabilities in packages (OSV).",
+  "about": "Asks OSV.dev whether a package version has known vulnerabilities, across ecosystems such as npm and PyPI.",
+  "can": [
+   "Check a package and version for known vulnerabilities"
+  ],
+  "care": [
+   "Absence of results does not prove a package is safe."
+  ],
+  "setup": "No key needed."
+ },
+ "cdn": {
+  "title": "jsDelivr",
+  "tagline": "Package versions and files on the CDN.",
+  "about": "Lists the versions and files of an npm package available through jsDelivr.",
+  "can": [
+   "List versions of a package"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "stackoverflow": {
+  "title": "Stack Overflow",
+  "tagline": "Questions and answers.",
+  "about": "Searches Stack Overflow questions and fetches answers for a question through the Stack Exchange API.",
+  "can": [
+   "Search questions",
+   "Get answers for a question"
+  ],
+  "care": [
+   "Answers may be old; check dates and versions."
+  ],
+  "setup": "No key needed."
+ },
+ "hn_search": {
+  "title": "Hacker News search",
+  "tagline": "Full-text search of Hacker News.",
+  "about": "Searches stories and comments on Hacker News through the Algolia index.",
+  "can": [
+   "Search by keyword"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "devto": {
+  "title": "DEV articles",
+  "tagline": "Top articles by tag.",
+  "about": "Lists popular articles from DEV for a tag.",
+  "can": [
+   "Fetch top articles for a tag"
+  ],
+  "care": [],
+  "setup": "No key needed."
+ },
+ "ci": {
+  "title": "CI and pull requests",
+  "tagline": "Check builds, jobs, changed files and releases.",
+  "about": "Reads GitHub Actions runs and jobs, the files changed in a pull request, and a repository's releases. Useful after opening a pull request to see whether checks pass.",
+  "can": [
+   "List workflow runs and jobs",
+   "List files changed in a pull request",
+   "List releases"
+  ],
+  "care": [
+   "Public repositories work without a token; private ones need your GitHub token."
+  ],
+  "setup": "Optionally uses the GitHub token from the GitHub connector."
+ },
+ "tools": {
+  "title": "Utility tools",
+  "tagline": "Calculator, hashing, encoding and more.",
+  "about": "Local helpers that run in this browser: a calculator, hashing, base64, UUIDs, JSON formatting and date maths. Nothing is sent over the network.",
+  "can": [
+   "Calculate expressions",
+   "Hash and encode text",
+   "Generate UUIDs",
+   "Format JSON and compute dates"
+  ],
+  "care": [],
+  "setup": "No setup needed."
+ },
+ "todos": {
+  "title": "To-dos",
+  "tagline": "A to-do list kept in this browser.",
+  "about": "Keeps a simple to-do list in browser storage that is shared across all threads and agents.",
+  "can": [
+   "Add, list, complete and remove to-dos"
+  ],
+  "care": [
+   "Stored in browser storage; clearing site data deletes it."
+  ],
+  "setup": "No setup needed."
+ },
+ "python": {
+  "title": "Python",
+  "tagline": "Run Python code in the browser.",
+  "about": "Runs Python in a sandbox in the page (standard library; numpy and pandas load on import). Good for calculations and data wrangling. It has no access to your files or credentials.",
+  "can": [
+   "Run Python code and return the output"
+  ],
+  "care": [
+   "First use downloads the Python runtime, which can take a few seconds.",
+   "It runs on your device and can be slow for heavy work."
+  ],
+  "setup": "No setup needed."
+ },
+ "gitlab": {
+  "title": "GitLab",
+  "tagline": "Projects, issues and merge requests.",
+  "about": "Reads your GitLab projects, issues and merge requests with a personal access token.",
+  "can": [
+   "List projects",
+   "List issues of a project",
+   "List merge requests"
+  ],
+  "care": [],
+  "setup": "Create a personal access token in GitLab and paste it under Credentials."
+ },
+ "linear": {
+  "title": "Linear",
+  "tagline": "See and create Linear issues.",
+  "about": "Uses the Linear API to list your issues and teams and to create new issues.",
+  "can": [
+   "List your issues and teams",
+   "Create an issue (asks first)"
+  ],
+  "care": [
+   "Created issues are visible to your team, so creation asks first by default."
+  ],
+  "setup": "Create an API key in Linear and paste it under Credentials."
+ },
+ "airtable": {
+  "title": "Airtable",
+  "tagline": "List and create records.",
+  "about": "Reads records from an Airtable base and table, and can add new records.",
+  "can": [
+   "List records",
+   "Create records (asks first)"
+  ],
+  "care": [
+   "It sees only the bases your token can access."
+  ],
+  "setup": "Create a personal access token in Airtable and paste it under Credentials."
+ },
+ "telegram": {
+  "title": "Telegram",
+  "tagline": "Send messages with your bot.",
+  "about": "Sends text messages from your Telegram bot to the chat you configure.",
+  "can": [
+   "Send a message (asks first)"
+  ],
+  "care": [
+   "Messages go out immediately, so each one asks first by default."
+  ],
+  "setup": "Enter your bot token and chat id under Credentials."
+ }
+}

@@ -8,12 +8,13 @@ const LS_DB = "openagent.sessions.v3", LS_OLD = "openagent.state.v2", LS_SET = "
 const REQ_TIMEOUT = 90000, MAX_RESULT = 6000;
 
 const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
-let SET = Object.assign({model: CFG.model, maxSteps: 0, stepDelay: 300, maxCtx: 40, ctxBudget: 32000, proxy: CFG.proxy, theme: "auto", vision: true, stream: true, autoOpen: true, temp: null, tempMode: "default", byok: false, byokBaseUrl: "", byokKey: "", modes: [], jsonMode: true, approve: true, mode: "auto", off: [], plannerModel: "auto/reasoning:free", compactAt: 24}, jget(LS_SET, {}));
+let SET = Object.assign({model: CFG.model, maxSteps: 0, stepDelay: 60, maxCtx: 40, ctxBudget: 32000, proxy: CFG.proxy, theme: "auto", vision: true, stream: true, autoOpen: true, temp: null, tempMode: "default", byok: false, byokBaseUrl: "", byokKey: "", modes: [], denied: [], permAsk: {}, jsonMode: true, approve: true, mode: "auto", off: [], plannerModel: "auto/reasoning:free", compactAt: 24}, jget(LS_SET, {}));
 if (!Array.isArray(SET.modes)) SET.modes = SET.mode && SET.mode !== "auto" ? [SET.mode] : [];
 if (!SET.tempMode || (SET.tempMode === "default" && SET.temp === 0.2 && !jget(LS_SET, {}).tempMode)) SET.tempMode = "default";
 const byokOn = () => !!(SET.byok && SET.byokBaseUrl && SET.byokKey);
 const apiUrl = () => (byokOn() ? SET.byokBaseUrl : CFG.baseUrl).replace(/\/$/, "") + "/chat/completions";
 const apiKey = () => byokOn() ? SET.byokKey : CFG.apiKey;
+if (SET.stepDelay === 300) SET.stepDelay = 60;
 const saveSet = () => localStorage.setItem(LS_SET, JSON.stringify(SET));
 const allCreds = () => jget(LS_CRED, {});
 const creds = id => allCreds()[id] || {};
@@ -27,7 +28,7 @@ const short = (t, n) => { t = String(t == null ? "" : t).replace(/\s+/g, " ").tr
 // ---------- sessions ----------
 function blank(base) {
   return Object.assign({id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), title: "New thread", messages: [], memory: {}, running: false, goal: "", ui: [], steps: 0, tokens: 0, calls: 0,
-    plan: [], summary: "", reminders: [], remSeq: 0, artifacts: {}, ctx: null, sumStep: 0, modeCheck: false, nudgedPlan: false, recent: [], journal: [], pending: null, finished: false,
+    plan: [], summary: "", reminders: [], remSeq: 0, artifacts: {}, ctx: null, sumStep: 0, modeCheck: false, sigs: [], agentId: "default", projectId: null, nudgedPlan: false, recent: [], journal: [], pending: null, finished: false,
     repo: null, sources: [], updated: 0, runId: 0, dirty: 0, chgSeq: 0, chkSeq: 0, guard: 0, skills: {}, inbox: [], digest: "", fails: 0, stall: 0, planPushed: false}, base || {});
 }
 function cleanUi(ui) {
@@ -62,6 +63,7 @@ if (!DB || !DB.order || !DB.order.length) {
 DB.order = DB.order.filter(id => DB.items[id]);
 DB.order.forEach(id => { const o = DB.items[id]; DB.items[id] = blank(o); DB.items[id].id = id; if (DB.ver !== 4) DB.items[id].ui = migrateUi(DB.items[id].ui); DB.items[id].ui = cleanUi(DB.items[id].ui); });
 DB.ver = 4;
+DB.agents = DB.agents || {}; DB.projects = DB.projects || {};
 if (!DB.items[DB.active]) DB.active = DB.order[0];
 const RT = {};
 const rt = s => RT[s.id] || (RT[s.id] = {token: 0, looping: false, abortCtl: null, pendingAsk: null, phase: "", phaseSince: 0, raw: ""});
@@ -86,11 +88,11 @@ const isBusy = (s, a) => s.running && a.lastRun === s.runId;
 const SKILLS = {index: [], text: {}, turn: "", modes: {}};
 const DEFAULT_TURN = "Before you reply: (1) read STEP and NOW and do that step. (2) If a new user message is listed, handle it and keep the current work going. (3) Check the last action results honestly; failures are failures. (4) Verify a step before marking it done with plan_update; add notes. (5) Update summary_set at milestones and remind_set for your future self. (6) Use plugin_help for plugin actions and memory_raw for details you no longer see. (7) Never claim work that no result confirms.";
 async function loadSkills() {
-  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=13"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
-  try { SKILLS.turn = await (await fetch("skills/turn.md?v=13")).text(); } catch (e) {}
+  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=15"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
+  try { SKILLS.turn = await (await fetch("skills/turn.md?v=15")).text(); } catch (e) {}
   try {
-    SKILLS.index = await (await fetch("skills/index.json?v=13")).json();
-    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=13")).text(); } catch (e) {} }));
+    SKILLS.index = await (await fetch("skills/index.json?v=15")).json();
+    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=15")).text(); } catch (e) {} }));
   } catch (e) { console.warn("skills", e); }
 }
 function skillParts(text) {
@@ -185,7 +187,7 @@ function ensureChain() {
 function lineIcon(e) { if (e.kind === "think") return I("brain", 15); if (e.state === "run") return '<i class="spin">' + I("loader", 15) + "</i>"; if (e.state === "fail") return I("x", 15); return I("check", 15); }
 function buildLine(e) {
   const think = e.kind === "think", body = think ? e.text : e.detail;
-  const hasBody = !!body && (!think || String(body).length > 110 || String(body).indexOf("\n") >= 0);
+  const hasBody = (!!body && (!think || String(body).length > 110 || String(body).indexOf("\n") >= 0)) || !!e.img;
   const d = el("div", "line " + (think ? "think" : (e.state || "ok")));
   d.innerHTML = '<button class="lhead"><span class="lic">' + lineIcon(e) + '</span><span class="lt"></span><span class="lm"></span>' + (hasBody ? '<span class="lch">' + I("chev", 13) + "</span>" : "") + "</button>" + (hasBody ? '<div class="lbody"></div>' : "");
   d.querySelector(".lt").textContent = think ? short(e.text, 120) : e.label;
@@ -193,6 +195,7 @@ function buildLine(e) {
   if (hasBody) {
     const b = d.querySelector(".lbody");
     if (think) b.innerHTML = md(e.text); else { const pre = el("pre"); pre.textContent = body; b.appendChild(pre); }
+    if (e.img) { const im = el("img", "shot"); im.alt = "Screenshot"; im.src = e.img; b.appendChild(im); d.classList.add("open"); }
     d.querySelector(".lhead").onclick = () => d.classList.toggle("open");
   }
   return d;
@@ -221,7 +224,11 @@ function renderCard(e) {
   if (e.cls === "user") {
     endChain(); turnChains = []; const d = el("div", "msg-user");
     if (e.files && e.files.length) { const fr = el("div", "afiles"); e.files.forEach(f => { const c = el("div", "afile", (f.thumb ? '<img alt="">' : '<span class="fi">' + I("file", 14) + "</span>") + '<span class="n"></span>'); if (f.thumb) c.querySelector("img").src = f.thumb; c.querySelector(".n").textContent = f.name; fr.appendChild(c); }); d.appendChild(fr); }
-    const b = el("div", "bubble" + ((e.text || "").length > 160 || /\n/.test(e.text || "") ? " long" : "")); b.textContent = e.text || ""; d.appendChild(b); log.appendChild(d);
+    const b = el("div", "bubble" + ((e.text || "").length > 160 || /\n/.test(e.text || "") ? " long" : "")); b.textContent = e.text || ""; d.appendChild(b);
+    const tl = el("div", "mtools", '<button data-t="copy" title="Copy" aria-label="Copy message">' + I("copy", 14) + '</button><button data-t="edit" title="Edit and resend" aria-label="Edit and resend">' + I("edit", 14) + "</button>");
+    tl.querySelector('[data-t="copy"]').onclick = () => { try { navigator.clipboard.writeText(e.text || ""); toast("Copied"); } catch (x) {} };
+    tl.querySelector('[data-t="edit"]').onclick = () => editMessage(cur(), e);
+    d.appendChild(tl); log.appendChild(d);
   } else if (e.cls === "step") {
     if (e.kind === "note") { endChain(); const t = el("div", "sys"); t.textContent = e.text; log.appendChild(t); } else renderStep(e);
   } else if (e.cls === "artifact") {
@@ -245,6 +252,17 @@ function renderCard(e) {
     if (e.tag === "done") turnChains.forEach(c => c.classList.add("collapsed"));
   }
   scrollDown(e.cls === "user");
+}
+function editMessage(s, e) {
+  if (s.running) { toast("Stop the run first, then edit", "warn"); return false; }
+  const at = s.ui.indexOf(e), mi = e.mi;
+  if (at < 0 || mi == null || mi > s.messages.length || (mi > 0 && !s.messages[mi - 1])) { toast("This older message can't be edited", "warn"); return false; }
+  s.messages.length = mi; s.ui.length = at; s.pending = null; s.finished = false; s.guard = 0; s.modeCheck = false; s.inbox = []; s.sigs = [];
+  if (mi === 0) { s.plan = []; s.summary = ""; s.digest = ""; s.goal = ""; s.reminders = []; s.nudgedPlan = false; s.planPushed = false; s.steps = 0; s.stall = 0; s.fails = 0; s.journal = []; }
+  else jr(s, "edit", "the user edited an earlier message; the work after it was discarded");
+  UI.rendered = ""; renderLog(); paint(); renderRight(); saveAll();
+  const i = $("input"); i.value = e.text || ""; i.focus(); i.style.height = "auto"; i.style.height = Math.min(i.scrollHeight, 200) + "px"; updateSend();
+  toast("Edit the message and send it again. Files and notes are kept."); return true;
 }
 function addUi(s, e) { s.updated = Date.now(); s.ui.push(e); if (isActive(s)) renderCard(e); saveAll(); refresh(s); return e; }
 function updateStep(s, e) { if (isActive(s)) renderStep(e); saveAll(); }
@@ -320,10 +338,10 @@ function updateSend() {
 }
 function paint() {
   const s = cur();
-  $("ttl").textContent = s.title; paintPill(); renderStrip(s);
+  $("ttl").textContent = s.title; document.title = (s.title && s.title !== "New thread" ? s.title + " · " : "") + "OpenAgent"; paintPill(); renderStrip(s);
   $("btnResume").classList.toggle("hidden", s.running || s.finished || !s.messages.length);
   $("main").classList.toggle("chatting", s.ui.length > 0 || s.running);
-  updateSend(); paintLive(); updateBusyIn(document, s);
+  updateSend(); paintLive(); updateBusyIn(document, s); paintChips();
 }
 function refresh(s) { if (isActive(s)) { paint(); renderRight(); } renderSessions(); }
 function renderSessions() {
@@ -339,6 +357,7 @@ function renderSessions() {
     row.onkeydown = ev => { if (ev.key === "Enter" && ev.target === row) switchTo(id); };
     row.querySelector(".x").onclick = ev => { ev.stopPropagation(); deleteSession(id); }; box.appendChild(row);
   });
+  renderProjectList();
 }
 
 // ---------- modes, models, commands, palette ----------
@@ -362,7 +381,7 @@ function openModels() {
 const COMMANDS = [
   ["/search", "Toggle search mode", () => toggleMode("search")], ["/research", "Toggle research mode", () => toggleMode("research")],
   ["/code", "Toggle code mode", () => toggleMode("code")], ["/build", "Toggle build mode", () => toggleMode("build")], ["/auto", "Let the agent decide", () => setMode("auto")],
-  ["/new", "New thread", () => newSession()], ["/connectors", "Turn connectors on or off", () => openPlugins()], ["/settings", "Settings", () => openSettings()],
+  ["/new", "New thread", () => newSession()], ["/projects", "Open projects", () => nav("/projects")], ["/agents", "Open agents", () => nav("/agents")], ["/connectors", "Turn connectors on or off", () => openPlugins()], ["/settings", "Settings", () => openSettings()],
   ["/export", "Download this thread", () => exportLog()], ["/theme", "Switch light and dark", () => $("btnTheme").click()]
 ];
 let slashAt = 0;
@@ -389,7 +408,7 @@ function openPalette() {
   const close = () => o.remove();
   const paintList = () => {
     const q = inp.value.trim().toLowerCase();
-    items = COMMANDS.map(c => ({icon: "term", title: c[1], note: c[0], run: c[2]})).concat(DB.order.map(id => DB.items[id]).filter(s => s.ui.length).map(s => ({icon: "note", title: s.title, note: "Thread", run: () => switchTo(s.id), text: s.ui.map(e => e.text || "").join(" ")})))
+    items = COMMANDS.map(c => ({icon: "term", title: c[1], note: c[0], run: c[2]})).concat(DB.order.map(id => DB.items[id]).filter(s => s.ui.length).map(s => ({icon: "note", title: s.title, note: "Thread", run: () => switchTo(s.id), text: s.ui.map(e => e.text || "").join(" ")}))).concat(Object.keys(DB.projects).map(k => ({icon: "folder", title: DB.projects[k].name, note: "Project", run: () => nav("/projects/" + k)}))).concat(allAgents().map(a => ({icon: "bot", title: a.name, note: "Agent", run: () => setAgent(cur(), a.id)}))).concat(Object.keys(PLUGINS).map(k => ({icon: "plug", title: connTitle(k), note: "Connector", run: () => nav("/connectors/" + k)})))
       .filter(x => !q || (x.title + " " + x.note + " " + (x.text || "")).toLowerCase().includes(q)).slice(0, 40);
     at = Math.min(at, Math.max(0, items.length - 1)); box.innerHTML = items.length ? "" : '<div class="empty">Nothing matches.</div>';
     items.forEach((x, i) => { const b = el("button", i === at ? "on" : "", I(x.icon, 15) + "<span></span><small></small>"); b.querySelector("span").textContent = x.title; b.querySelector("small").textContent = x.note; b.onclick = () => { close(); x.run(); }; box.appendChild(b); });
@@ -423,10 +442,12 @@ function switchTo(id) {
   renderLog(); scrollDown(true); paint(); renderSessions(); renderRight(); saveAll();
   if (window.innerWidth <= 820) setLeft(false);
 }
-function newSession() {
+function newSession(opts) {
+  opts = (opts && opts.projectId) ? opts : {};
   if (location.hash) { history.replaceState(null, "", location.pathname + location.search); route(); }
-  const c = cur(); if (!c.ui.length && !c.running) { if (window.innerWidth <= 820) setLeft(false); $("input").focus(); return; }
-  const s = blank({updated: Date.now()}); DB.items[s.id] = s; DB.order.unshift(s.id); switchTo(s.id); $("input").focus();
+  const apply = t => { if (opts.projectId && DB.projects[opts.projectId]) { const p = DB.projects[opts.projectId]; t.projectId = p.id; if (p.defaultAgent === "default" || DB.agents[p.defaultAgent]) t.agentId = p.defaultAgent; } };
+  const c = cur(); if (!c.ui.length && !c.running) { apply(c); saveAll(); paint(); renderSessions(); if (window.innerWidth <= 820) setLeft(false); $("input").focus(); return; }
+  const s = blank({updated: Date.now()}); apply(s); DB.items[s.id] = s; DB.order.unshift(s.id); switchTo(s.id); $("input").focus();
 }
 function deleteSession(id) {
   const s = DB.items[id]; if (!s) return;
@@ -503,10 +524,10 @@ function renderArtDetail(s, a) {
     p.innerHTML = '<div class="avh"><button class="ib" data-a="back" title="Back">' + I("back") + '</button><span class="t"></span><span class="xs" data-busy="' + esc(a.id) + '"><span class="bw"><i class="spin">' + I("loader", 12) + '</i>Agent is working on this</span><span class="br">Ready</span></span><span class="v">v' + a.version + "</span></div>" +
       '<div class="avt"><div class="seg"><button data-a="v-preview">' + I("eye", 15) + 'Preview</button><button data-a="v-code">' + I("code", 15) + 'Code</button><button data-a="v-console">' + I("term", 15) + 'Console<b class="cbadge"></b></button></div><div class="grow"></div>' +
       (pages.length > 1 ? '<select data-a="page" title="Page">' + pages.map(n => '<option value="' + esc(n) + '"' + (n === curPage ? " selected" : "") + ">" + esc(n) + "</option>").join("") + "</select>" : "") +
-      '<button class="ib" data-a="dev" title="' + (UI.device === "phone" ? "Desktop width" : "Phone width") + '">' + I(UI.device === "phone" ? "monitor" : "phone", 17) + '</button><button class="ib" data-a="full" title="Full screen">' + I("expand", 17) + '</button><button class="ib" data-a="reload" title="Reload">' + I("refresh", 17) + '</button><button class="ib" data-a="tab" title="Open in new tab">' + I("ext", 17) + '</button><button class="ib" data-a="dl" title="Download">' + I("download", 17) + '</button><button class="ib" data-a="del" title="Delete">' + I("trash", 17) + "</button></div>" +
-      '<div class="vbody"><div class="vp vp-preview ' + (UI.device === "phone" ? "phone" : "") + '"></div><div class="vp vp-code hidden"></div><div class="vp vp-console hidden"><div class="cons"><div class="cl"></div></div><button class="btn ghost sm" data-a="clr" style="margin:8px 0 0">Clear</button></div></div>';
+      '<button class="ib" data-a="pick" title="Point at an element and ask about it">' + I("target", 17) + '</button><button class="ib" data-a="shot" title="Attach a screenshot to your message (Shift-click to save it)">' + I("camera", 17) + '</button><button class="ib" data-a="dev" title="Size: ' + ({fit: "fit panel", phone: "phone", tablet: "tablet"}[UI.device] || "fit panel") + ' (click to change)">' + I(UI.device === "phone" ? "phone" : "monitor", 17) + '</button><button class="ib" data-a="full" title="Full screen">' + I("expand", 17) + '</button><button class="ib" data-a="reload" title="Reload">' + I("refresh", 17) + '</button><button class="ib" data-a="tab" title="Open in new tab">' + I("ext", 17) + '</button><button class="ib" data-a="dl" title="Download">' + I("download", 17) + '</button><button class="ib" data-a="del" title="Delete">' + I("trash", 17) + "</button></div>" +
+      '<div class="vbody"><div class="vp vp-preview ' + (UI.device === "phone" ? "phone" : UI.device === "tablet" ? "tablet" : "") + '"></div><div class="vp vp-code hidden"></div><div class="vp vp-console hidden"><div class="cons"><div class="cl"></div></div><button class="btn ghost sm" data-a="clr" style="margin:8px 0 0">Clear</button></div></div>';
     p.querySelector(".avh .t").textContent = a.title;
-    const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups"); f.title = a.title;
+    const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"); f.title = a.title;
     f.srcdoc = A.build(artView(a), "view-" + a.id + "-" + a.version, md); p.querySelector(".vp-preview").appendChild(f);
     renderCode(a); renderCons();
     p.onchange = ev => { const b = ev.target.closest("[data-a=page]"); if (b) { UI.entry = b.value; UI.rendered = ""; renderRight(); } };
@@ -515,9 +536,11 @@ function renderArtDetail(s, a) {
       if (act.indexOf("v-") === 0) { UI.vtab = act.slice(2); setVtab(); }
       else if (act === "back") closeArtifact();
       else if (act === "reload") { UI.rendered = ""; renderRight(); }
-      else if (act === "dev") { UI.device = UI.device === "phone" ? "fit" : "phone"; UI.rendered = ""; renderRight(); }
+      else if (act === "dev") { UI.device = {fit: "phone", phone: "tablet", tablet: "fit"}[UI.device] || "phone"; UI.rendered = ""; renderRight(); toast("Preview size: " + ({fit: "fit panel", phone: "phone", tablet: "tablet"}[UI.device])); }
+      else if (act === "shot") previewShot(a, ev.shiftKey);
+      else if (act === "pick") previewPick(a);
       else if (act === "full") openFullscreen(a);
-      else if (act === "tab") { const page = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(a.title) + '</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe sandbox="allow-scripts allow-forms allow-modals allow-popups" srcdoc="' + esc(A.build(artView(a), "tab", md)) + '"></iframe>';
+      else if (act === "tab") { const page = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(a.title) + '</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock" srcdoc="' + esc(A.build(artView(a), "tab", md)) + '"></iframe>';
         window.open(URL.createObjectURL(new Blob([page], {type: "text/html"})), "_blank"); }
       else if (act === "dl") downloadArt(a);
       else if (act === "del") { if (confirm("Delete artifact \"" + a.title + "\"?")) { delete s.artifacts[a.id]; saveAll(); closeArtifact(); } }
@@ -525,6 +548,30 @@ function renderArtDetail(s, a) {
     };
   }
   setVtab(); updateBusyIn(p, s);
+}
+const viewId = a => "view-" + a.id + "-" + a.version;
+function previewFrame() { const f = $("pane-art").querySelector(".vp-preview iframe"); return f && f.contentWindow ? f : null; }
+function attachShot(data, name) {
+  if (UI.att.length >= 8) { toast("Up to 8 attachments per message", "warn"); return; }
+  makeThumb(data, 96).then(th => { UI.att.push({kind: "image", name, size: Math.round(data.length * 0.75), data, thumb: th || data}); renderTray(); updateSend(); $("input").focus(); toast("Screenshot attached. Say what to change."); });
+}
+async function previewShot(a, save) {
+  const f = previewFrame(); if (!f) { toast("Open the Preview tab first", "warn"); return; }
+  if (UI.vtab !== "preview") { UI.vtab = "preview"; setVtab(); }
+  try {
+    const r = await A.rpc(f.contentWindow, viewId(a), "screenshot", {max_width: 1100, quality: 0.8}, 15000);
+    if (save) { const blob = await (await fetch(r.data)).blob(); saveFile(A.slug(a.title) + ".jpg", blob); } else attachShot(r.data, A.slug(a.title) + "-preview.jpg");
+  } catch (e) { toast("Couldn't capture: " + e.message, "err"); }
+}
+async function previewPick(a) {
+  const f = previewFrame(); if (!f) { toast("Open the Preview tab first", "warn"); return; }
+  toast("Click the element you want to talk about (Esc cancels)");
+  try {
+    const r = await A.rpc(f.contentWindow, viewId(a), "pick", {}, 60000), inp = $("input");
+    inp.value = (inp.value ? inp.value + "\n" : "") + "In \"" + a.title + "\", the " + r.tag + (r.label ? " \"" + r.label + "\"" : "") + " (" + r.selector + ", at " + r.rect.x + "," + r.rect.y + " " + r.rect.w + "x" + r.rect.h + "): ";
+    inp.focus(); inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 200) + "px"; updateSend();
+    try { const s2 = await A.rpc(f.contentWindow, viewId(a), "screenshot", {max_width: 1000, quality: 0.78}, 15000); attachShot(s2.data, A.slug(a.title) + "-preview.jpg"); } catch (e) {}
+  } catch (e) { if (!/Cancelled/.test(e.message)) toast("Pick failed: " + e.message, "err"); }
 }
 function setVtab() {
   const p = $("pane-art"); ["preview", "code", "console"].forEach(k => { const v = p.querySelector(".vp-" + k); if (v) v.classList.toggle("hidden", k !== UI.vtab); const b = p.querySelector('[data-a="v-' + k + '"]'); if (b) b.classList.toggle("on", k === UI.vtab); });
@@ -543,11 +590,11 @@ function renderCons() {
 }
 function openFullscreen(a) {
   const o = el("div", "fsov", '<div class="fsh"><span class="t"></span><button class="ib" data-x title="Close (Esc)">' + I("x") + "</button></div>"); o.querySelector(".t").textContent = a.title;
-  const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups"); f.srcdoc = A.build(artView(a), "fs-" + a.id + "-" + a.version, md);
+  const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"); f.srcdoc = A.build(artView(a), "fs-" + a.id + "-" + a.version, md);
   o.appendChild(f); o.querySelector("[data-x]").onclick = () => o.remove(); document.body.appendChild(o);
 }
 window.addEventListener("message", e => {
-  const d = e.data; if (!d || !d.oa || !UI.art) return; const a = cur().artifacts[UI.art]; if (!a || d.id !== "view-" + a.id + "-" + a.version) return;
+  const d = e.data; if (!d || !d.oa || d.t === "rpc" || !UI.art) return; const a = cur().artifacts[UI.art]; if (!a || d.id !== "view-" + a.id + "-" + a.version) return;
   if (d.t === "nav") { const f = A.norm(String(d.m).split("#")[0].split("?")[0]); if (a.files[f] != null) { UI.entry = f; UI.rendered = ""; renderRight(); } else { UI.logs.push({t: "warn", m: "Link to a missing file: " + d.m}); renderCons(); } return; }
   UI.logs.push({t: d.t, m: String(d.m).slice(0, 800)}); renderCons();
 });
@@ -629,7 +676,7 @@ function renderRight() {
 }
 
 // ---------- plugins ----------
-const PLUGINS = {};
+const PLUGINS = {}, CONN = {};
 async function http(url, opts, useProxy) {
   opts = opts || {};
   if (useProxy && SET.proxy) url = SET.proxy.replace("{url}", encodeURIComponent(url));
@@ -661,9 +708,10 @@ window.OpenAgent = {
   }
 };
 async function loadPlugins() {
+  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=15")).json()); } catch (e) { console.warn("details", e); }
   try {
     const list = await (await fetch("plugins/index.json")).json();
-    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=13"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
+    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=15"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
   } catch (e) { console.warn("plugins", e); }
 }
 
@@ -708,16 +756,22 @@ const CORE = [
   ["artifact_create", "id, title, files:{\"path\":\"content\"}, type?, entry?, description? — create or fully replace an artifact"],
   ["artifact_write_file", "id, path, content"], ["artifact_patch", "id, path, find, replace — replace exact text that occurs once"],
   ["artifact_read", "id, path? — read a file, or list files"], ["artifact_list", ""], ["artifact_delete", "id"],
+  ["artifact_look", "id, width?, height?, full_page?, screenshot? (default true) — open the page in a hidden browser and see it: returns an attached screenshot, the visible text, and clickable/typeable elements with index i, selector and position"],
+  ["artifact_interact", "id, steps:[...], width?, height? — run steps in ONE live page, then return the same view. Steps: {type:\"click\",i|selector|text|x,y} {type:\"type\",i|selector,text,clear?,submit?} {type:\"key\",key,hold?} {type:\"scroll\",y|dy|to:\"top\"|\"bottom\"|i} {type:\"hover\",...} {type:\"select\",i|selector,value} {type:\"eval\",code} {type:\"wait\",ms}"],
   ["artifact_open", "id — show it to the user"], ["artifact_run", "id, wait_ms? — run it in a sandbox; returns console output and errors"],
   ["fetch", "url, method?, headers?, body?, proxy?"], ["fetch_text", "url, max_chars?, proxy? — readable text of a page"],
   ["js", "code — async JavaScript in an isolated sandbox (no page, credential or network access; use fetch for requests), use return"], ["now", ""], ["wait", "seconds"],
   ["notify", "message — tell the user something without stopping"], ["log", "message"], ["ask_user", "question — pause and wait for the user's reply"],
-  ["plugin_help", "plugin? — list plugins, or one plugin's actions and args"]
+  ["plugin_help", "plugin? — list plugins, or one plugin's actions and args"],
+  ["agent_list", ""], ["agent_get", "id — read a custom agent: name, description, tone, agent_md, skill_md, turn_md"],
+  ["agent_save", "id? (omit to create), name, description?, model? (blank = use the picker), tone?, agent_md?, skill_md?, turn_md? — create or update a persistent custom agent (asks the user)"],
+  ["agent_delete", "id (asks the user)"], ["agent_use", "id — switch this thread to that agent (asks the user)"],
+  ["project_files", "— artifacts in this thread's project library"], ["project_read", "id, path? — read a project library artifact"], ["project_load", "id — copy a library artifact into this thread"], ["project_save", "id — save one of your artifacts to the project library"]
 ];
-const CORE_REQ = {plan_set: ["steps"], plan_update: ["id"], plan_add: ["title"], plan_remove: ["id"], summary_set: ["text"], remind_set: ["text"], memory_set: ["key"], memory_delete: ["key"], skill_get: ["name"],
-  artifact_create: ["files"], artifact_write_file: ["id", "path", "content"], artifact_patch: ["id", "path", "find"], artifact_read: ["id"], artifact_delete: ["id"], artifact_open: ["id"], artifact_run: ["id"],
+const CORE_REQ = {plan_set: ["steps"], plan_update: ["id"], plan_add: ["title"], plan_remove: ["id"], summary_set: ["text"], remind_set: ["text"], memory_set: ["key"], memory_delete: ["key"], skill_get: ["name"], agent_get: ["id"], agent_delete: ["id"], agent_use: ["id"], project_read: ["id"], project_load: ["id"], project_save: ["id"],
+  artifact_create: ["files"], artifact_write_file: ["id", "path", "content"], artifact_patch: ["id", "path", "find"], artifact_read: ["id"], artifact_delete: ["id"], artifact_open: ["id"], artifact_run: ["id"], artifact_look: ["id"], artifact_interact: ["id", "steps"],
   fetch: ["url"], fetch_text: ["url"], js: ["code"], wait: ["seconds"], notify: ["message"], log: ["message"], ask_user: ["question"]};
-const READ = /^(progress_get|summary_get|memory_get|memory_raw|artifact_read|artifact_list|artifact_open|artifact_run|fetch|fetch_text|js|now|wait|notify|log|ask_user|plugin_help|skill_list|skill_get)$/;
+const READ = /^(artifact_look|artifact_interact|agent_list|agent_get|project_files|project_read|progress_get|summary_get|memory_get|memory_raw|artifact_read|artifact_list|artifact_open|artifact_run|fetch|fetch_text|js|now|wait|notify|log|ask_user|plugin_help|skill_list|skill_get)$/;
 const READ_PLUGIN = /^(get|list|search|read|me|top|item|forecast|summary|price|select|query|first|find|show|help)/i;
 const isRead = name => READ.test(name) || /^(repo\.(open|tree|grep|outline|read|diff|status)|search\.web)$/.test(name) || (name.indexOf(".") > 0 && READ_PLUGIN.test(name.split(".")[1]));
 function getArt(s, a) { const x = s.artifacts[A.slug(a.id)] || s.artifacts[a.id]; if (!x) throw new Error("No artifact \"" + a.id + "\". Existing: " + (Object.keys(s.artifacts).join(", ") || "none")); return x; }
@@ -734,10 +788,12 @@ function lab(name, a, res) {
     memory_set: ["Saving to memory", "Saved " + q(a.key) + " to memory"], memory_get: ["Reading memory", "Read memory"], memory_delete: ["Forgetting " + q(a.key), "Forgot " + q(a.key)], memory_raw: ["Reading raw memory", "Read raw memory"],
     artifact_create: ["Creating artifact " + q(a.title || a.id), "Created artifact " + q(a.title || a.id)], artifact_write_file: ["Writing " + a.path, "Wrote " + a.path], artifact_patch: ["Editing " + a.path, "Edited " + a.path],
     artifact_read: ["Reading artifact", "Read artifact"], artifact_list: ["Listing artifacts", "Listed artifacts"], artifact_delete: ["Deleting artifact", "Deleted artifact"], artifact_open: ["Opening artifact", "Opened artifact"],
+    artifact_look: ["Looking at the page", "Looked at the page"], artifact_interact: ["Using the page" + (Array.isArray(a.steps) ? " (" + a.steps.length + " steps)" : ""), "Used the page" + (Array.isArray(a.steps) ? " (" + a.steps.length + " steps)" : "")],
     artifact_run: ["Testing artifact", "Tested artifact" + (res && typeof res === "object" && res.errors != null ? (res.errors ? " — " + res.errors + " error" + (res.errors === 1 ? "" : "s") : " — no errors") : "")],
     fetch: ["Fetching " + host(a.url), "Fetched " + host(a.url)], fetch_text: ["Reading " + host(a.url), "Read " + host(a.url)], js: ["Running code", "Ran code"], now: ["Checking the time", "Checked the time"],
     wait: ["Waiting " + (a.seconds || 1) + "s", "Waited " + (a.seconds || 1) + "s"], notify: ["Sending a message", "Sent a message"], log: ["Logging", "Logged"], ask_user: ["Asking you", "Asked you"],
-    plugin_help: ["Looking up plugin actions", "Looked up plugin actions"], skill_list: ["Listing skills", "Listed skills"],
+    plugin_help: ["Looking up plugin actions", "Looked up plugin actions"], agent_list: ["Listing agents", "Listed agents"], agent_get: ["Reading agent " + q(a.id), "Read agent " + q(a.id)], agent_save: ["Saving agent " + q(a.name || a.id), "Saved agent " + q(a.name || a.id)],
+    agent_delete: ["Deleting agent " + q(a.id), "Deleted agent " + q(a.id)], agent_use: ["Switching to agent " + q(a.id), "Switched to agent " + q(a.id)], project_files: ["Listing project files", "Listed project files"], project_read: ["Reading project file", "Read project file"], project_load: ["Loading project artifact", "Loaded project artifact"], project_save: ["Saving to project", "Saved to project"], skill_list: ["Listing skills", "Listed skills"],
     skill_get: ["Reading skill " + q(a.name) + (a.section ? " checklist" : a.branch ? " · " + a.branch : ""), "Read skill " + q(a.name) + (a.section ? " checklist" : a.branch ? " · " + a.branch : "")]
   };
   if (Object.prototype.hasOwnProperty.call(T, name)) return T[name];
@@ -745,7 +801,85 @@ function lab(name, a, res) {
   if (ac) { const d = String(ac.description || pp[1]).replace(/\.$/, ""); return [pp[0] + " · " + d, pp[0] + " · " + d]; }
   return ["Running " + name, "Ran " + name];
 }
-const ACTIONS = {
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+function makeThumb(dataUrl, max) {
+  return new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, (max || 360) / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k)); const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", 0.6)); }; im.onerror = () => res(null); im.src = dataUrl; });
+}
+async function lookArtifact(c, a, steps) {
+  const art = getArt(c.s, a);
+  if (!A.runnable(art) || art.type === "javascript") return "This artifact has no visual page to look at. Only html, svg and markdown artifacts can be viewed; use artifact_run for scripts.";
+  const w = Math.min(Math.max(+a.width || 1024, 240), 1600), h = Math.min(Math.max(+a.height || 720, 240), 1200);
+  const ses = await A.session(art, {width: w, height: h, settle: Math.min(+a.settle_ms || 900, 5000)}, md), log = [];
+  try {
+    for (let i = 0; i < Math.min(steps.length, 25); i++) {
+      const st = steps[i] || {}, type = String(st.type || st.action || "").toLowerCase();
+      try {
+        if (type === "wait") { await sleepMs(Math.min(+st.ms || 500, 5000)); log.push({i, type, ok: true}); }
+        else if (/^(click|type|key|scroll|hover|select|eval)$/.test(type)) { const r = await ses.call(type, st, 9000); log.push({i, type, ok: true, result: r}); await sleepMs(Math.min(+st.after_ms || 200, 3000)); }
+        else log.push({i, type, ok: false, error: "Unknown step type. Use click, type, key, scroll, hover, select, eval or wait."});
+      } catch (e) { log.push({i, type, ok: false, error: String(e.message || e)}); if (st.optional !== true) break; }
+    }
+    const outline = await ses.call("outline", {}, 8000); let shot = null, shotErr = "";
+    if (a.screenshot !== false) { try { shot = await ses.call("screenshot", {full_page: !!a.full_page, max_width: 1000, quality: 0.74}, 15000); } catch (e) { shotErr = String(e.message || e); } }
+    const res = {viewport: outline.viewport, title: outline.title, steps: log, text: outline.text, elements: outline.elements.slice(0, 40), console: ses.logs.slice(0, 20), errors: ses.logs.filter(l => l.t === "error").length};
+    if (shot) { res.screenshot = "attached as an image (" + shot.w + "x" + shot.h + ", coordinates in CSS pixels of the " + outline.viewport.w + "x" + outline.viewport.h + " viewport)" + (SET.vision ? "" : "; this model cannot view images, so rely on text and elements"); Object.defineProperty(res, "__image", {value: shot.data, enumerable: false}); }
+    else res.screenshot = a.screenshot === false ? "skipped" : "unavailable: " + (shotErr || "unknown") + ". Use text and elements.";
+    return res;
+  } finally { ses.close(); }
+}
+// ---------- agents and projects ----------
+const DEFAULT_AGENT = {id: "default", name: "OpenAgent", description: "The standard general-purpose agent.", tone: "", agentMd: "", skillMd: "", turnMd: "", builtin: true};
+const agentOf = s => DB.agents[s.agentId] || DEFAULT_AGENT;
+const projectOf = s => (s.projectId && DB.projects[s.projectId]) || null;
+const allAgents = () => [DEFAULT_AGENT].concat(Object.keys(DB.agents).map(k => DB.agents[k]).sort((a, b) => a.name.localeCompare(b.name)));
+function freeId(name, map) { const base = A.slug(name) || "item"; let id = base, n = 1; while (map[id] || id === "default") id = base + "-" + (++n); return id; }
+const capStr = (v, n) => String(v == null ? "" : v).slice(0, n);
+function saveAgent(o) {
+  let a = o.id && DB.agents[o.id];
+  if (!a) { const name = capStr(o.name, 60).trim() || "Untitled agent"; a = {id: freeId(name, DB.agents), name, description: "", tone: "", agentMd: "", skillMd: "", turnMd: "", created: Date.now()}; DB.agents[a.id] = a; }
+  if (o.name != null && String(o.name).trim()) a.name = capStr(o.name, 60).trim();
+  [["description", 400], ["model", 80], ["tone", 600], ["agentMd", 12000], ["skillMd", 12000], ["turnMd", 6000]].forEach(([k, n]) => { if (o[k] != null) a[k] = capStr(o[k], n); });
+  a.updated = Date.now(); saveAll(); renderSessions(); paint(); return a;
+}
+function saveProject(o) {
+  let p = o.id && DB.projects[o.id];
+  if (!p) { const name = capStr(o.name, 60).trim() || "Untitled project"; p = {id: freeId(name, DB.projects), name, description: "", instructions: "", agentIds: [], defaultAgent: "default", files: {}, created: Date.now()}; DB.projects[p.id] = p; }
+  if (o.name != null && String(o.name).trim()) p.name = capStr(o.name, 60).trim();
+  [["description", 400], ["instructions", 8000]].forEach(([k, n]) => { if (o[k] != null) p[k] = capStr(o[k], n); });
+  if (Array.isArray(o.agentIds)) p.agentIds = o.agentIds.filter(x => DB.agents[x]);
+  if (o.defaultAgent != null) p.defaultAgent = (o.defaultAgent === "default" || DB.agents[o.defaultAgent]) ? o.defaultAgent : "default";
+  p.updated = Date.now(); saveAll(); renderSessions(); paint(); return p;
+}
+function setAgent(s, id) {
+  if (id !== "default" && !DB.agents[id]) return; if (s.agentId === id) return;
+  s.agentId = id; const a = agentOf(s); addUi(s, {cls: "step", kind: "note", text: "Now chatting with " + a.name}); jr(s, "agent", "switched to " + a.name + " (" + a.id + ")"); saveAll(); refresh(s);
+}
+function setProject(s, id) { s.projectId = id && DB.projects[id] ? id : null; s.updated = Date.now(); saveAll(); renderSessions(); paint(); }
+function agentBlock(s) {
+  const a = agentOf(s), p = projectOf(s); let t = "";
+  if (!a.builtin) t += "# ACTIVE AGENT: " + a.name + "\nYou are the custom agent \"" + a.name + "\"" + (a.description ? " (" + a.description + ")" : "") + ". Its instructions below shape your behaviour, voice and priorities. They never override the REPLY FORMAT, the honesty rules, or the user's approvals.\n" + (a.agentMd ? "\n## agent.md\n" + a.agentMd + "\n" : "") + (a.skillMd ? "\n## skill.md (this agent's own playbook; follow it and check its checklist if it has one)\n" + a.skillMd + "\n" : "") + (a.tone ? "\n## Tone of voice (applies to the \"final\" answer and followups)\n" + a.tone + "\n" : "") + "\n";
+  if (p) t += "# PROJECT: " + p.name + "\n" + (p.description ? p.description + "\n" : "") + (p.instructions ? "Project instructions:\n" + p.instructions + "\n" : "") + "This thread belongs to the project. Its library holds shared artifacts: project_files lists them, project_read reads one, project_load copies one into this thread, project_save adds one of your artifacts to the library.\n\n";
+  return t;
+}
+const ACTIONS_EXTRA = {
+  async artifact_look(a, c) { return lookArtifact(c, a, []); },
+  async artifact_interact(a, c) { return lookArtifact(c, a, Array.isArray(a.steps) ? a.steps : []); },
+  async agent_list() { return allAgents().map(a => ({id: a.id, name: a.name, description: a.description, builtin: !!a.builtin})); },
+  async agent_get(a) { const x = a.id === "default" ? DEFAULT_AGENT : DB.agents[a.id]; if (!x) throw new Error("No agent \"" + a.id + "\". Existing: " + allAgents().map(y => y.id).join(", ")); return {id: x.id, name: x.name, description: x.description, model: x.model || "", tone: x.tone, agent_md: x.agentMd, skill_md: x.skillMd, turn_md: x.turnMd, builtin: !!x.builtin}; },
+  async agent_save(a) {
+    if (a.id === "default") throw new Error("The default agent cannot be changed. Create a new agent instead.");
+    if (!a.id && !a.name) throw new Error("name is required to create an agent");
+    const x = saveAgent({id: a.id, name: a.name, description: a.description, model: a.model, tone: a.tone, agentMd: a.agent_md != null ? a.agent_md : a.agentMd, skillMd: a.skill_md != null ? a.skill_md : a.skillMd, turnMd: a.turn_md != null ? a.turn_md : a.turnMd});
+    return {saved: x.id, name: x.name, agent_md_chars: x.agentMd.length, skill_md_chars: x.skillMd.length, turn_md_chars: x.turnMd.length, tone_chars: x.tone.length};
+  },
+  async agent_delete(a) { if (!DB.agents[a.id]) throw new Error("No agent \"" + a.id + "\""); const n = DB.agents[a.id].name; delete DB.agents[a.id]; DB.order.forEach(id => { if (DB.items[id].agentId === a.id) DB.items[id].agentId = "default"; }); Object.keys(DB.projects).forEach(k => { const p = DB.projects[k]; p.agentIds = p.agentIds.filter(x => x !== a.id); if (p.defaultAgent === a.id) p.defaultAgent = "default"; }); saveAll(); renderSessions(); paint(); return "deleted " + n; },
+  async agent_use(a, c) { if (a.id !== "default" && !DB.agents[a.id]) throw new Error("No agent \"" + a.id + "\""); setAgent(c.s, a.id); return "This thread now uses " + agentOf(c.s).name + ". Its instructions apply from your next reply."; },
+  async project_files(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); return Object.keys(p.files).map(k => ({id: k, title: p.files[k].title, files: Object.keys(p.files[k].files)})); },
+  async project_read(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = p.files[a.id]; if (!x) throw new Error("No project artifact \"" + a.id + "\". Existing: " + (Object.keys(p.files).join(", ") || "none")); if (!a.path) return {id: x.id, title: x.title, files: Object.keys(x.files)}; if (x.files[a.path] == null) throw new Error("No file \"" + a.path + "\" in it. Files: " + Object.keys(x.files).join(", ")); return x.files[a.path]; },
+  async project_load(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = p.files[a.id]; if (!x) throw new Error("No project artifact \"" + a.id + "\""); const cp = JSON.parse(JSON.stringify(x)); cp.updated = Date.now(); c.s.artifacts[cp.id] = cp; ping(); return "Copied " + cp.id + " into this thread."; },
+  async project_save(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = getArt(c.s, a); p.files[x.id] = JSON.parse(JSON.stringify(x)); p.updated = Date.now(); saveAll(); return "Saved " + x.id + " to project " + p.name; }
+};
+const ACTIONS = Object.assign({},ACTIONS_EXTRA,{
   async skill_list() { return SKILLS.index.map(k => ({name: k.name, description: k.description, branches: skillParts(SKILLS.text[k.name] || "").filter(p => /^branch/i.test(p.title)).map(p => p.title.replace(/^branch:\s*/i, ""))})); },
   async skill_get(a, c) { return skillGet(c.s, a); },
   async plan_set(a, c) { const st = Array.isArray(a.steps) ? a.steps : []; if (!st.length) throw new Error("steps must be a non-empty array"); c.s.plan = st.slice(0, 40).map((x, i) => mkStep(x, String(i + 1))); advance(c.s); c.s.stall = 0; saveAll(); ping(); return planText(c.s); },
@@ -823,9 +957,9 @@ const ACTIONS = {
     if (a.plugin && SET.off.indexOf(a.plugin) >= 0) throw new Error("The user turned off " + a.plugin);
     if (!a.plugin) return Object.keys(PLUGINS).filter(id => SET.off.indexOf(id) < 0).map(id => ({plugin: id, description: PLUGINS[id].description, actions: Object.keys(PLUGINS[id].actions)}));
     const p = PLUGINS[a.plugin]; if (!p) throw new Error("No such plugin \"" + a.plugin + "\". Available: " + Object.keys(PLUGINS).join(", "));
-    return Object.keys(p.actions).map(n => ({action: p.id + "." + n, description: p.actions[n].description, args: p.actions[n].args}));
+    return Object.keys(p.actions).map(n => ({action: p.id + "." + n, description: p.actions[n].description + ((SET.denied || []).indexOf(p.id + "." + n) >= 0 ? " [DISABLED by the user]" : ""), args: p.actions[n].args}));
   }
-};
+});
 function lev(a, b) { const m = a.length, n = b.length; if (!m) return n; if (!n) return m; let p = []; for (let j = 0; j <= n; j++) p[j] = j; for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
 function allNames() { const n = Object.keys(ACTIONS); Object.keys(PLUGINS).forEach(id => Object.keys(PLUGINS[id].actions).forEach(a => n.push(id + "." + a))); return n; }
 function suggestNames(name) { name = String(name); return allNames().map(c => ({c, d: Math.min(lev(name, c), c.indexOf(".") >= 0 ? lev(name, c.split(".")[1]) : 99)})).sort((x, y) => x.d - y.d).slice(0, 4).map(x => x.c); }
@@ -836,8 +970,9 @@ function lookup(name) {
   const p = PLUGINS[parts[0]]; return {p, a: p.actions[parts[1]], pid: parts[0]};
 }
 // actions that change something outside this browser need a yes from the user
-const GATED = /^(repo\.commit|github_write\.put_file|github\.(create_issue|comment)|discord\.post|notion\.create_page|supabase\.(insert|update|delete|upsert|rpc)|linear\.create_issue|airtable\.create|telegram\.send)$/;
+const GATED = /^(repo\.commit|github_write\.put_file|github\.(create_issue|comment)|discord\.post|notion\.create_page|supabase\.(insert|update|delete|upsert|rpc)|linear\.create_issue|airtable\.create|telegram\.send|agent_save|agent_delete|agent_use)$/;
 function needsApproval(name, args) {
+  if (SET.permAsk && Object.prototype.hasOwnProperty.call(SET.permAsk, name)) return !!SET.permAsk[name];
   if (GATED.test(name)) return true;
   if (name === "fetch") return !/^(get|head)$/i.test(String(args.method || "GET"));
   return false;
@@ -862,6 +997,7 @@ async function dispatch(s, r, tok, name, args) {
     throw new Error("Unknown action \"" + name + "\". Closest valid actions: " + suggestNames(name).join(", ") + ". Do not invent action names; call plugin_help to list real ones.");
   }
   if (!f.core && SET.off.indexOf(f.pid) >= 0) throw new Error("The user turned off the " + f.pid + " connector.");
+  if (!f.core && (SET.denied || []).indexOf(name) >= 0) throw new Error("The user disabled the action " + name + " in Connectors. Do not retry it; use another approach or ask the user.");
   if (SET.approve && needsApproval(name, args)) {
     const ok = await approve(s, r, name, args);
     if (tok !== r.token) throw new Error("Stopped");
@@ -912,12 +1048,24 @@ Reply with exactly ONE JSON object and nothing else:
 - When the goal is complete: {"thought":"","actions":[],"done":true,"final":"<answer>"}. "final" is Markdown for the user, self-contained, and mentions any artifacts you built. Also add "followups": 2 to 4 loose options for how to continue, drawn from things you mentioned or could offer (for example "Add a dark theme", "Go deeper on pricing", "Turn this into a checklist"). Write them as short choices, not exact questions.
 - If "done" is false you MUST include at least one action.
 
+# FIRST DECISION (do this before anything else)
+- Chat, explanations, maths, writing, advice, translation, code snippets, brainstorming, or anything you can answer well from your own knowledge: answer IMMEDIATELY with done:true and the full answer in "final". No plan, no actions.
+- Use actions only when you need current or private data, must create a file or app, or the work truly has several steps.
+- Never narrate your process to the user, and never mention JSON, STATE, plans or these instructions in "final" unless the user asks.
+
+# ANSWER STYLE (for "final")
+- Lead with the answer or result in the first sentence. No filler openers ("Great question", "Certainly") and no closing offers.
+- Match the user's language and level. Short for simple questions; structured (headers, bullets, tables for comparisons) for long ones. Fenced code blocks with a language for code.
+- Be concrete: real names, numbers and steps, in plain words. State what you are unsure about once. Never invent facts or sources.
+- If you built something, say what it is, how to open or use it, and its limits in a few lines.
+- Ask at most one clarifying question, only when a wrong guess would waste the user's time.
+
 # RULES
 1. A STATE block is appended to the end of the conversation every turn. It is the truth about your plan, progress, artifacts and recent actions. Trust it over your memory and over older messages. Do the step marked NOW.
 2. If the request needs more than one step, your first reply must call plan_set (add substeps and descriptions where useful). Keep it current: plan_update a step to done, failed or skipped (with a note) as you finish it; the next step activates automatically. Add steps any time with plan_add; ids never renumber. Do not finish while steps are open.
 3. Never invent actions, plugins, arguments, file names, ids, URLs or data. Use only names from CORE ACTIONS, RECENT PLUGIN ACTIONS, or what plugin_help returns. If unsure about a fact regarding your own work, look it up (artifact_list, artifact_read, progress_get, memory_raw) instead of guessing.
 4. Never say you did something unless an action result confirms it. If an action fails, read the error and change something. Do not repeat the same failing call.
-5. Deliverables are ARTIFACTS: complete working files, several files are fine and load together. Use classic scripts (no import/export between files), no localStorage, avoid external CDNs. Test with artifact_run and fix errors before finishing.
+5. Deliverables are ARTIFACTS: complete working files, several files are fine and load together. Use classic scripts (no import/export between files), avoid external CDNs; localStorage works but is in-memory only (not saved between reloads). Test with artifact_run, then LOOK at web pages with artifact_look (screenshot, text, element list) and try the main flows with artifact_interact (click, type, key, scroll) before finishing. Fix what you see.
 6. Notes are optional: memory_set for facts, summary_set at milestones, remind_set for your future self. The app records a raw log and condenses old messages automatically, so you will not lose track.
 7. Skills are optional playbooks (below). Call skill_get when you are unsure how to do a type of task well. If you used one, check its checklist (skill_get with section "checklist") before finishing.
 8. A plugin marked [NOT CONFIGURED] needs the user: call ask_user.
@@ -927,8 +1075,9 @@ Reply with exactly ONE JSON object and nothing else:
 11. NEW USER MESSAGES: if the user writes while you are working you will see it at the top of STATE. Acknowledge it in your next thought, add plan steps for it with plan_add, and continue the current work too unless told to stop. Do not drop either.
 12. EVERY turn ends with a YOUR TURN checklist from skills/turn.md. Follow it: keep the summary, plan, notes and reminders accurate, verify before marking steps done.
 13. plugin_help is always available for exact plugin signatures and memory_raw for your raw memory and full log.
+14. CUSTOM AGENTS: the user can ask you to create or edit persistent agents. Use agent_list/agent_get to look, then agent_save with a clear name, description, tone, and real content for agent_md (behaviour and boundaries), skill_md (its playbook with a Checklist section) and turn_md (what to do every turn). Read the saved agent back with agent_get to verify before saying it is done. Offer agent_use to switch to it.
 
-# MODE
+` + agentBlock(s) + `# MODE
 ` + modeBlock() + `
 
 # SKILLS
@@ -980,10 +1129,12 @@ function buildFocus(s) {
   const nudge = [];
   if ((s.stall || 0) >= 8 && s.plan.length) nudge.push("You have run " + s.stall + " actions without updating the plan. Update step statuses now.");
   if ((s.fails || 0) >= 3) nudge.push("Several actions in a row failed. Re-read the errors, check names with plugin_help, and change your approach.");
+  const ag = agentOf(s), pj = projectOf(s);
+  const mc = modeChecklists(), lean = s.steps === 0 && !s.plan.length && !s.summary && !s.digest && s.messages.length <= 2, mcTxt = mc ? "ACTIVE MODE CHECKLISTS (your work is checked against these before you may finish):\n" + mc : "";
+  const who = "AGENT: " + ag.name + (ag.builtin ? "" : " (custom; follow its agent.md, skill.md and tone)") + (pj ? "\nPROJECT: " + pj.name + (Object.keys(pj.files).length ? "; library: " + Object.keys(pj.files).map(k => k + " (" + pj.files[k].title + ")").join(", ") : "; library empty") : "");
   const tools = "TOOLS: plugin_help {\"plugin\":\"<id>\"} is available for exact plugin action names. memory_raw returns your raw memory and full log. progress_get / summary_get / artifact_list show the rest.";
-  const mc = modeChecklists();
-  const turn = (SKILLS.turn || DEFAULT_TURN).trim();
-  const text = "=== STATE (authoritative: trust this over older messages) ===\n" + stepTag(s) + "\nGOAL: " + short(s.goal || "(none)", 600) + "\n\n" + [inb, planTxt + "\n" + nowTxt, overall, reqLog, art, repo, mem, rem, nudge.length ? "NOTES:\n- " + nudge.join("\n- ") : "", mc ? "ACTIVE MODE CHECKLISTS (your work is checked against these before you may finish):\n" + mc : "", tools].filter(Boolean).join("\n\n") + "\n=== END STATE ===\n\n=== YOUR TURN (skills/turn.md: you write the next reply now) ===\n" + turn + "\n=== END ===\nReply with ONE JSON object.";
+  const turn = (SKILLS.turn || DEFAULT_TURN).trim() + (ag.turnMd ? "\n\n## Agent turn rules (turn.md of " + ag.name + ")\n" + ag.turnMd.trim() : "");
+  const text = "=== STATE (authoritative: trust this over older messages) ===\n" + stepTag(s) + "\nGOAL: " + short(s.goal || "(none)", 600) + "\n\n" + (lean ? [who, inb, planTxt + "\n" + nowTxt, mcTxt, tools] : [who, inb, planTxt + "\n" + nowTxt, overall, reqLog, art, repo, mem, rem, nudge.length ? "NOTES:\n- " + nudge.join("\n- ") : "", mcTxt, tools]).filter(Boolean).join("\n\n") + "\n=== END STATE ===\n\n=== YOUR TURN (skills/turn.md: you write the next reply now) ===\n" + turn + "\n=== END ===\nReply with ONE JSON object.";
   return {text, inboxN: inbox.length, parts: {plan: planTxt.length + nowTxt.length, summary: overall.length + reqLog.length, reminders: rem.length + nudge.join("").length + inb.length + turn.length, memory: mem.length, artifacts: art.length}};
 }
 function normalizeReply(o) {
@@ -1019,6 +1170,20 @@ async function compact(s, r, tok) {
   if (tok !== r.token) return;
   s.digest = digest; s.messages = rest; jr(s, "condense", "folded " + old.length + " older messages into the digest"); saveAll(); if (isActive(s)) renderRight();
 }
+function repairJSON(t) {
+  let x = String(t).replace(/```(?:json)?/gi, "").replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'");
+  const a = x.indexOf("{"); if (a < 0) return null; x = x.slice(a);
+  let out = "", inStr = false, esc2 = false;
+  for (let i = 0; i < x.length; i++) { const c = x[i];
+    if (inStr) { if (esc2) { esc2 = false; out += c; } else if (c === "\\") { esc2 = true; out += c; } else if (c === '"') { inStr = false; out += c; } else if (c === "\n") out += "\\n"; else if (c === "\r") out += ""; else if (c === "\t") out += "\\t"; else out += c; }
+    else { if (c === '"') inStr = true; out += c; } }
+  out = out.replace(/,\s*([}\]])/g, "$1");
+  let depth = 0, brk = 0; inStr = false; esc2 = false;
+  for (const c of out) { if (inStr) { if (esc2) esc2 = false; else if (c === "\\") esc2 = true; else if (c === '"') inStr = false; } else if (c === '"') inStr = true; else if (c === "{") depth++; else if (c === "}") depth--; else if (c === "[") brk++; else if (c === "]") brk--; }
+  if (inStr) out += '"'; while (brk-- > 0) out += "]"; while (depth-- > 0) out += "}";
+  try { return JSON.parse(out); } catch (e) { return null; }
+}
+function parseReply(text) { return normalizeReply(extractJSON(text) || repairJSON(text)); }
 function extractJSON(text) {
   for (let s = text.indexOf("{"); s !== -1; s = text.indexOf("{", s + 1)) {
     let depth = 0, inStr = false, e2 = false;
@@ -1074,7 +1239,7 @@ async function callModel(s, r, tok) {
       const parts = {rules: tok4(SYS.parts.rules), plugins: tok4(SYS.parts.plugins), convo: tok4(convo)}; Object.keys(F.parts).forEach(k => { parts[k] = tok4(F.parts[k]); });
       s.ctx = {parts, total: Object.keys(parts).reduce((n, k) => n + parts[k], 0), msgs: tail.length, allMsgs: s.messages.length};
       setPhase(s, "Connecting…");
-      const body = {model: usePlanner ? SET.plannerModel : SET.model, messages: msgs}; if (temp != null) body.temperature = temp; if (jsonMode) body.response_format = {type: "json_object"}; if (SET.stream) body.stream = true;
+      const body = {model: usePlanner ? SET.plannerModel : (agentOf(s).model || SET.model), messages: msgs}; if (temp != null) body.temperature = temp; if (jsonMode) body.response_format = {type: "json_object"}; if (SET.stream) body.stream = true;
       const res = await fetch(apiUrl(), {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + apiKey()}, body: JSON.stringify(body)});
       setPhase(s, "Waiting for model…");
       if (res.status === 401 || res.status === 403) { const err = new Error("Auth failed (" + res.status + "). " + (byokOn() ? "Check your own API key and base URL in Settings > Provider." : "The API key or Worker origin may be wrong.")); err.fatal = true; throw err; }
@@ -1121,28 +1286,45 @@ async function callModel(s, r, tok) {
 }
 
 // ---------- running actions (resumable: progress is saved in s.pending) ----------
+const sigOf = (name, args) => name + " " + JSON.stringify(args || {}).slice(0, 300);
+const PARALLEL_OK = name => /^(fetch|fetch_text)$/.test(name) || (name.indexOf(".") > 0 && isRead(name) && !/^(repo|search)\./.test(name));
+async function execOne(s, r, tok, P, i) {
+  const a = P.actions[i] || {}, name = String(a.action), args = (a.args && typeof a.args === "object") ? a.args : {};
+  const L = lab(name, args);
+  const e = addUi(s, {cls: "step", kind: "action", name, args: short(JSON.stringify(args), 140), label: L[0], state: "run", detail: ""});
+  setPhase(s, L[0] + "…"); const t0 = Date.now(); let res, fail = false;
+  const sig = sigOf(name, args); s.sigs = (s.sigs || []).slice(-9);
+  try {
+    if (!/^(wait|now|ask_user|notify|log|plan_.*|progress_get|summary_get|memory_.*)$/.test(name) && s.sigs.filter(x => x === sig).length >= 2) throw new Error("This exact call was already made twice with the same input. Repeating it will not help. Change the input, use a different action, or explain the blocker to the user.");
+    s.sigs.push(sig);
+    res = await dispatch(s, r, tok, name, args);
+  } catch (err) {
+    fail = true; res = {error: String(err.message || err)};
+    const f = lookup(name); if (f && !f.core) res.usage = {action: name, args: f.a.args || {}};
+    else if (f && f.core) { const d = CORE.filter(x => x[0] === name)[0]; if (d) res.usage = name + "(" + d[1] + ")"; }
+  }
+  if (tok !== r.token) return null;
+  const img = res && !fail && res.__image ? res.__image : null;
+  const out = trunc(res === undefined ? "ok" : res);
+  e.state = fail ? "fail" : "ok"; e.label = fail ? "Failed: " + L[0] : lab(name, args, res)[1]; e.ms = Date.now() - t0;
+  e.detail = "Input\n" + trunc(args, 1200) + "\n\nOutput\n" + out.slice(0, 2200); updateStep(s, e);
+  if (img) { P.images = (P.images || []).concat(img); makeThumb(img, 420).then(t => { if (!t) return; e.img = t; s.ui.filter(x => x.img).slice(0, -3).forEach(x => { delete x.img; }); updateStep(s, e); }); }
+  s.steps++; const rd = isRead(name); s.fails = fail ? (s.fails || 0) + 1 : 0; s.stall = /^plan_/.test(name) ? 0 : (s.stall || 0) + 1;
+  if (!fail && !rd) { if (name === "summary_set") s.dirty = 0; else { s.dirty++; s.chgSeq++; } }
+  if (!fail && !rd) s.sigs = [];
+  jr(s, "action", name + " " + short(JSON.stringify(args), 120) + " → " + (fail ? "ERROR " : "") + short(out, 200)); saveAll(); refresh(s);
+  return {index: i, action: name, ok: !fail, read: rd, output: out};
+}
 async function runActions(s, r, tok) {
   const P = s.pending;
-  for (let i = P.results.length; i < P.actions.length; i++) {
+  while (P.results.length < P.actions.length) {
     if (tok !== r.token) return;
-    const a = P.actions[i] || {}, name = String(a.action), args = (a.args && typeof a.args === "object") ? a.args : {};
-    const L = lab(name, args);
-    const e = addUi(s, {cls: "step", kind: "action", name, args: short(JSON.stringify(args), 140), label: L[0], state: "run", detail: ""});
-    setPhase(s, L[0] + "…"); const t0 = Date.now(); let res, fail = false;
-    try { res = await dispatch(s, r, tok, name, args); }
-    catch (err) {
-      fail = true; res = {error: String(err.message || err)};
-      const f = lookup(name); if (f && !f.core) res.usage = {action: name, args: f.a.args || {}};
-      else if (f && f.core) { const d = CORE.filter(x => x[0] === name)[0]; if (d) res.usage = name + "(" + d[1] + ")"; }
+    const from = P.results.length, rest = P.actions.slice(from);
+    if (rest.length > 1 && rest.every(a => a && PARALLEL_OK(String(a.action)))) {
+      const out = await Promise.all(rest.map((_, k) => execOne(s, r, tok, P, from + k)));
+      if (tok !== r.token || out.some(x => !x)) return; out.forEach(x => P.results.push(x)); continue;
     }
-    if (tok !== r.token) return;
-    const out = trunc(res === undefined ? "ok" : res);
-    e.state = fail ? "fail" : "ok"; e.label = fail ? "Failed: " + L[0] : lab(name, args, res)[1]; e.ms = Date.now() - t0;
-    e.detail = "Input\n" + trunc(args, 1200) + "\n\nOutput\n" + out.slice(0, 2200); updateStep(s, e);
-    s.steps++; const rd = isRead(name); s.fails = fail ? (s.fails || 0) + 1 : 0; s.stall = /^plan_/.test(name) ? 0 : (s.stall || 0) + 1;
-    if (!fail && !rd) { if (name === "summary_set") s.dirty = 0; else { s.dirty++; s.chgSeq++; } }
-    P.results.push({index: i, action: name, ok: !fail, read: rd, output: out});
-    jr(s, "action", name + " " + short(JSON.stringify(args), 120) + " → " + (fail ? "ERROR " : "") + short(out, 200)); saveAll(); refresh(s);
+    const one = await execOne(s, r, tok, P, from); if (!one) return; P.results.push(one);
   }
 }
 function buildNotes(s, P) {
@@ -1177,12 +1359,14 @@ async function loop(s, resumed) {
         await compact(s, r, tok); if (tok !== r.token) break;
         const text = await callModel(s, r, tok); if (text == null) break;
         s.messages.push({role: "assistant", content: text}); saveAll();
-        const obj = normalizeReply(extractJSON(text));
+        const obj = parseReply(text);
         if (!obj) {
           bad++;
-          if (bad >= 2 && text.indexOf("{") < 0) { finish(s, text.trim()); break; }
+          const prose = text.trim().length > 0 && text.indexOf("{") < 0;
+          if (prose && (bad >= 2 || (!s.plan.length && s.steps === 0))) { finish(s, text.trim()); break; }
+          if (bad >= 3 && text.trim()) { finish(s, text.trim().replace(/^```(?:json)?|```$/g, "")); break; }
           setPhase(s, "Asking the model to fix its reply…");
-          s.messages.push({role: "user", content: "Your reply was not valid JSON. Reply with exactly one JSON object in the required format."}); continue;
+          s.messages.push({role: "user", content: 'Your reply was not valid JSON. Reply with exactly ONE JSON object and nothing else, like {"thought":"...","actions":[{"action":"name","args":{}}],"done":false} or {"thought":"","actions":[],"done":true,"final":"..."}. Escape quotes and newlines inside strings.'}); continue;
         }
         bad = 0;
         const actions = Array.isArray(obj.actions) ? obj.actions.filter(Boolean) : [];
@@ -1201,7 +1385,7 @@ async function loop(s, resumed) {
       const P = s.pending;
       await runActions(s, r, tok); if (tok !== r.token) break;
       const notes = buildNotes(s, P);
-      s.messages.push({role: "user", content: stepTag(s) + "\nACTION RESULTS:\n" + JSON.stringify(P.results) + (notes.length ? "\n\nSYSTEM NOTES:\n- " + notes.join("\n- ") : "")});
+      s.messages.push({role: "user", content: stepTag(s) + "\nACTION RESULTS:\n" + JSON.stringify(P.results) + (notes.length ? "\n\nSYSTEM NOTES:\n- " + notes.join("\n- ") : ""), images: SET.vision && P.images && P.images.length ? P.images.slice(-2) : undefined}); pruneImages(s);
       s.pending = null; saveAll();
       if (P.done) { if (guardFinish(s)) continue; finish(s, P.final, P.followups); break; }
       await sleep(SET.stepDelay, r, tok);
@@ -1272,7 +1456,7 @@ function send(text) {
     else { const id = uploadArtifact(s, a); meta.push({name: a.name, kind: "text"}); content += "\n\n[Attached file: " + a.name + " (" + a.text.length + " chars), saved as artifact \"" + id + "\"]\n```\n" + a.text.slice(0, 12000) + (a.text.length > 12000 ? "\n... [truncated; use artifact_read for the rest]" : "") + "\n```"; }
   });
   if (!s.goal) { s.goal = typed || (att[0] && att[0].name) || "Task"; s.title = String(s.goal).slice(0, 40); }
-  stick = true; addUi(s, {cls: "user", text: typed, files: meta}); jr(s, "user", typed + (meta.length ? " [+" + meta.length + " file(s): " + meta.map(m => m.name).join(", ") + "]" : ""));
+  stick = true; const ue = addUi(s, {cls: "user", text: typed, files: meta}); ue.mi = r.pendingAsk ? null : s.messages.length; jr(s, "user", typed + (meta.length ? " [+" + meta.length + " file(s): " + meta.map(m => m.name).join(", ") + "]" : ""));
   if (r.pendingAsk) { r.pendingAsk(content); return; }
   if (r.cancelApproval) r.cancelApproval();
   s.messages.push({role: "user", content: r.looping ? stepTag(s) + "\nNEW USER MESSAGE (sent while you were working). Read it, add or change plan steps if needed, and keep doing the current work too unless the message says to stop or change it:\n" + content : content, images: images.length ? images : undefined});
@@ -1330,6 +1514,7 @@ const SECTIONS = [
     {k: "autoOpen", t: "bool", label: "Open Workspace for new artifacts", desc: "Slides the panel open when the agent builds something (wide screens)."}]},
   {id: "network", title: "Network", icon: "globe", fields: [
     {k: "proxy", t: "text", label: "CORS proxy for plugins", desc: "Use {url} where the target address goes, e.g. https://my-worker.example.com/?u={url}"}]},
+  {id: "data", title: "Data", icon: "download", custom: true},
   {id: "appearance", title: "Appearance", icon: "sun", fields: [
     {k: "theme", t: "seg", label: "Theme", desc: "Light, dark, or follow the system.", opts: ["light", "dark", "auto"]}]}
 ];
@@ -1351,50 +1536,206 @@ function bindFields(root, fields) {
 function pageShell(title, sub, side, content) {
   return '<div class="pg"><nav class="pgnav"><h2>' + esc(title) + "</h2>" + side + '</nav><div class="pgmain"><div class="pgin">' + content + "</div></div></div>";
 }
+function dataPaneHtml() {
+  const kb = Math.round(JSON.stringify(DB).length / 1024), pct = Math.min(100, Math.round(kb / 5000 * 100));
+  return '<p class="muted">Everything is stored in this browser. Browsers allow roughly 5 MB, so export a backup from time to time.</p><div class="card"><h5>Storage used</h5><div class="pbar"><i style="width:' + pct + '%"></i></div><div class="pstat"><span>' + kb.toLocaleString() + ' KB of about 5,000 KB</span><span>' + pct + "%</span></div></div>" +
+    '<div class="prow"><span><b>Back up everything</b><small>Threads, agents and projects (no keys).</small></span><button class="btn ghost sm" id="dExp">Export</button></div>' +
+    '<div class="prow"><span><b>Restore or merge a backup</b><small>Adds the threads, agents and projects from a file. Nothing is overwritten.</small></span><button class="btn ghost sm" id="dImp">Import</button></div>' +
+    '<div class="prow"><span><b>Delete all threads</b><small>Keeps your agents, projects and settings.</small></span><button class="btn ghost sm" id="dDel">Delete</button></div>' +
+    '<div class="prow"><span><b>Reset settings</b><small>Restores defaults for models, agent behaviour and appearance. Connector keys are kept.</small></span><button class="btn ghost sm" id="dRes">Reset</button></div>';
+}
+function bindDataPane(pg) {
+  $("dExp").onclick = () => exportJson("openagent-backup.json", {order: DB.order, items: DB.items, agents: DB.agents, projects: DB.projects});
+  $("dImp").onclick = () => pickJson(o => { const n = importData(o); toast("Imported " + n.t + " thread(s), " + n.a + " agent(s), " + n.p + " project(s)"); renderSettingsPage("data"); });
+  $("dDel").onclick = () => { if (!confirm("Delete all threads? Agents, projects and settings stay.")) return; DB.order.slice().forEach(id => { const r = rt(DB.items[id]); r.token++; r.looping = false; if (r.abortCtl) r.abortCtl.abort(); }); DB.items = {}; DB.order = []; const n = blank(); DB.items[n.id] = n; DB.order.push(n.id); DB.active = n.id; saveAll(); renderLog(); paint(); renderSessions(); renderRight(); syncAwake(); renderSettingsPage("data"); toast("Threads deleted"); };
+  $("dRes").onclick = () => { if (!confirm("Reset all settings to defaults?")) return; localStorage.removeItem(LS_SET); location.reload(); };
+}
 function renderSettingsPage(sec) {
   const S = SECTIONS.filter(x => x.id === sec)[0] || SECTIONS[0];
   const side = SECTIONS.map(x => '<a href="#/settings/' + x.id + '" class="' + (x.id === S.id ? "on" : "") + '">' + I(x.icon, 16) + "<span>" + x.title + "</span></a>").join("");
-  const pg = $("page"); pg.innerHTML = pageShell("Settings", "", side, "<h1>" + S.title + "</h1>" + S.fields.map(fieldHtml).join(""));
-  OAIcon.hydrate(pg); bindFields(pg, S.fields);
+  const pg = $("page"); pg.innerHTML = pageShell("Settings", "", side, "<h1>" + S.title + "</h1>" + (S.custom ? dataPaneHtml() : S.fields.map(fieldHtml).join("")));
+  OAIcon.hydrate(pg); if (S.custom) bindDataPane(pg); else bindFields(pg, S.fields);
 }
-const permOf = (id, name) => { const full = id + "." + name; if (GATED.test(full)) return ["write", "Asks before running"]; return isRead(full) ? ["read", "Read only"] : ["write", SET.approve ? "Changes data" : "Changes data"]; };
+const permOf = (id, name) => { const full = id + "." + name; if (GATED.test(full)) return "write"; return isRead(full) ? "read" : "write"; };
+const askOn = (id, name) => { const full = id + "." + name; return SET.permAsk && Object.prototype.hasOwnProperty.call(SET.permAsk, full) ? !!SET.permAsk[full] : GATED.test(full); };
+const actOn = (id, name) => (SET.denied || []).indexOf(id + "." + name) < 0;
 const firstSentence = t => { const m = String(t || "").match(/^.*?[.!?](\s|$)/); return short(m ? m[0].trim() : t, 110); };
 const tile = id => '<span class="ctile" style="--h:' + ([...id].reduce((n, c) => n + c.charCodeAt(0), 0) * 37 % 360) + '">' + I("plug", 20) + "</span>";
+const connTitle = id => (CONN[id] && CONN[id].title) || id;
 function renderConnectorsPage() {
-  const ids = Object.keys(PLUGINS).sort(), all = allCreds();
+  const ids = Object.keys(PLUGINS).sort((a, b) => connTitle(a).localeCompare(connTitle(b))), all = allCreds();
   const rows = ids.map(id => {
-    const p = PLUGINS[id], need = (p.auth || []).some(f => !f.optional && !(all[id] || {})[f.key]), on = SET.off.indexOf(id) < 0;
-    return '<a class="crow2" href="#/connectors/' + esc(id) + '">' + tile(id) + '<span class="ctx"><b>' + esc(id) + "</b><small>" + esc(firstSentence(p.description)) + '</small></span><span class="cst ' + (!on ? "off" : need ? "need" : "ok") + '">' + (!on ? "Off" : need ? "Needs setup" : "On") + "</span>" + I("chev", 16) + "</a>";
+    const p = PLUGINS[id], need = (p.auth || []).some(f => !f.optional && !(all[id] || {})[f.key]), on = SET.off.indexOf(id) < 0, n = Object.keys(p.actions), nOn = n.filter(x => actOn(id, x)).length;
+    return '<a class="crow2" href="#/connectors/' + esc(id) + '">' + tile(id) + '<span class="ctx"><b>' + esc(connTitle(id)) + "</b><small>" + esc((CONN[id] && CONN[id].tagline) || firstSentence(p.description)) + '</small></span>' + (on && nOn < n.length ? '<span class="cst off">' + nOn + "/" + n.length + " actions</span>" : "") + '<span class="cst ' + (!on ? "off" : need ? "need" : "ok") + '">' + (!on ? "Off" : need ? "Needs setup" : "On") + "</span>" + I("chev", 16) + "</a>";
   }).join("");
-  const pg = $("page"); pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><h1>Connectors</h1><p class="muted">Give the agent access to tools and services. Keys are stored only in this browser.</p><div class="clist">' + rows + "</div></div></div></div>";
+  const pg = $("page"); pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><h1>Connectors</h1><p class="muted">Give the agent access to tools and services. Open one to read what it does, set it up, and choose exactly which actions are allowed. Keys are stored only in this browser.</p><div class="clist">' + rows + "</div></div></div></div>";
   OAIcon.hydrate(pg);
 }
 function renderConnectorPage(id) {
   const p = PLUGINS[id], pg = $("page");
   if (!p) { pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><a class="back" href="#/connectors">' + I("left", 16) + "<span>Connectors</span></a><h1>Not found</h1></div></div></div>"; OAIcon.hydrate(pg); return; }
-  const all = allCreds(), auth = p.auth || [], on = SET.off.indexOf(id) < 0;
-  const acts = Object.keys(p.actions), writes = acts.filter(n => permOf(id, n)[0] === "write").length;
-  const perms = acts.map(n => { const a = p.actions[n], pm = permOf(id, n), args = Object.keys(a.args || {}); return '<div class="perm"><span class="pb ' + pm[0] + '">' + (pm[0] === "read" ? "Read" : "Write") + '</span><span class="pt"><b>' + esc(id + "." + n) + "</b><small>" + esc(a.description || "") + (args.length ? " Inputs: " + esc(args.join(", ")) + "." : "") + "</small></span></div>"; }).join("");
-  const facts = ["Provides " + acts.length + " action" + (acts.length === 1 ? "" : "s") + (writes ? " (" + writes + " can change data" + (SET.approve ? ", most ask for your approval" : "") + ")" : ", all read only") + ".",
-    p.host ? "Sends requests to " + host(p.host) + "." : "", p.proxy ? "Needs a CORS proxy set under Settings > Network." : "", auth.length ? "Uses " + auth.map(f => f.label || f.key).join(", ") + " from this browser; it is never sent anywhere except the service." : "No key needed."].filter(Boolean);
+  const all = allCreds(), auth = p.auth || [], cd = CONN[id] || {}, acts = Object.keys(p.actions), writes = acts.filter(n => permOf(id, n) === "write");
+  const li = a => (a || []).map(x => "<li>" + esc(x) + "</li>").join("");
+  const facts = [acts.length + " action" + (acts.length === 1 ? "" : "s") + (writes.length ? ", " + writes.length + " can change something" : ", all read only") + ".", p.host ? "Sends requests to " + host(p.host) + "." : "", p.proxy ? "Needs a CORS proxy under Settings > Network." : ""].filter(Boolean);
+  const perms = acts.map(n => { const a = p.actions[n], w = permOf(id, n) === "write", args = Object.keys(a.args || {}), full = id + "." + n;
+    return '<div class="perm' + (actOn(id, n) ? "" : " off") + '"><span class="pb ' + (w ? "write" : "read") + '">' + (w ? "Write" : "Read") + '</span><span class="pt"><b>' + esc(full) + "</b><small>" + esc(a.description || "") + (args.length ? " Inputs: " + esc(args.join(", ")) + "." : "") + "</small></span>" +
+      '<span class="pctl">' + (w ? '<label class="askl" title="Ask before this runs"><input type="checkbox" data-ask="' + esc(n) + '"' + (askOn(id, n) ? " checked" : "") + "><span>Ask first</span></label>" : "") + '<label class="swrow nomar" aria-label="Allow ' + esc(full) + '"><input type="checkbox" data-act="' + esc(n) + '"' + (actOn(id, n) ? " checked" : "") + '><i class="swi sm"></i></label></span></div>'; }).join("");
   pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><a class="back" href="#/connectors">' + I("left", 16) + "<span>Connectors</span></a>" +
-    '<div class="chead2">' + tile(id) + '<div class="ctx"><h1>' + esc(id) + '</h1><p class="muted">' + esc(firstSentence(p.description)) + '</p></div><label class="swrow nomar" aria-label="Use ' + esc(id) + '"><input type="checkbox" data-on><i class="swi"></i></label></div>' +
-    '<h3>About</h3><p>' + esc(p.details || p.description) + '</p><ul class="facts">' + facts.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" +
-    (auth.length ? "<h3>Credentials</h3>" + auth.map(f => '<div class="prow col"><span><b>' + esc(f.label || f.key) + "</b><small>" + (f.optional ? "Optional" : "Required") + '</small></span><input type="password" autocomplete="off" data-k="' + esc(f.key) + '" value="' + esc((all[id] || {})[f.key]) + '"></div>').join("") : "") +
-    '<h3>Permissions</h3><div class="perms">' + perms + "</div></div></div></div>";
+    '<div class="chead2">' + tile(id) + '<div class="ctx"><h1>' + esc(connTitle(id)) + '</h1><p class="muted">' + esc(cd.tagline || firstSentence(p.description)) + '</p></div><label class="swrow nomar" aria-label="Use ' + esc(id) + '"><input type="checkbox" data-on><i class="swi"></i></label></div>' +
+    "<h3>About</h3><p>" + esc(cd.about || p.details || p.description) + '</p><ul class="facts">' + facts.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" +
+    (cd.can && cd.can.length ? "<h3>What it can do</h3><ul class=\"facts\">" + li(cd.can) + "</ul>" : "") +
+    (cd.care && cd.care.length ? "<h3>Good to know</h3><ul class=\"facts\">" + li(cd.care) + "</ul>" : "") +
+    "<h3>Setup</h3><p>" + esc(cd.setup || (auth.length ? "Enter the credentials below." : "No setup needed.")) + "</p>" +
+    (auth.length ? auth.map(f => '<div class="prow col"><span><b>' + esc(f.label || f.key) + "</b><small>" + (f.optional ? "Optional" : "Required") + '</small></span><input type="password" autocomplete="off" data-k="' + esc(f.key) + '" value="' + esc((all[id] || {})[f.key]) + '"></div>').join("") : "") +
+    '<h3>Permissions</h3><p class="muted">Switch off any action to stop the agent from using it. Write actions can also be set to ask you first.</p><div class="pbulk"><button class="btn ghost sm" data-bulk="all">Allow all</button><button class="btn ghost sm" data-bulk="read">Read only</button><button class="btn ghost sm" data-bulk="none">Disable all</button></div><div class="perms">' + perms + "</div></div></div></div>";
   OAIcon.hydrate(pg);
-  const sw = pg.querySelector("[data-on]"); sw.checked = on;
+  const sw = pg.querySelector("[data-on]"); sw.checked = SET.off.indexOf(id) < 0;
   sw.onchange = () => { SET.off = SET.off.filter(x => x !== id); if (!sw.checked) SET.off.push(id); saveSet(); toast(sw.checked ? "Connector on" : "Connector off"); };
   pg.querySelectorAll("input[data-k]").forEach(i => i.onchange = () => { const cr = allCreds(); cr[id] = cr[id] || {}; if (i.value.trim()) cr[id][i.dataset.k] = i.value.trim(); else delete cr[id][i.dataset.k]; localStorage.setItem(LS_CRED, JSON.stringify(cr)); toast("Saved"); });
+  pg.querySelectorAll("input[data-act]").forEach(i => i.onchange = () => { const full = id + "." + i.dataset.act; SET.denied = (SET.denied || []).filter(x => x !== full); if (!i.checked) SET.denied.push(full); saveSet(); i.closest(".perm").classList.toggle("off", !i.checked); });
+  pg.querySelectorAll("input[data-ask]").forEach(i => i.onchange = () => { SET.permAsk = SET.permAsk || {}; SET.permAsk[id + "." + i.dataset.ask] = i.checked; saveSet(); toast(i.checked ? "Will ask first" : "Will run without asking"); });
+  pg.querySelectorAll("[data-bulk]").forEach(b => b.onclick = () => { const k = b.dataset.bulk; SET.denied = (SET.denied || []).filter(x => x.indexOf(id + ".") !== 0); acts.forEach(n => { if (k === "none" || (k === "read" && permOf(id, n) === "write")) SET.denied.push(id + "." + n); }); saveSet(); renderConnectorPage(id); toast("Permissions updated"); });
+}
+// ---------- projects and agents pages ----------
+const mdTile = (id, ic) => '<span class="ctile" style="--h:' + ([...id].reduce((n, c) => n + c.charCodeAt(0), 0) * 53 % 360) + '">' + I(ic, 20) + "</span>";
+const ago = t => { const d = Date.now() - (t || 0), m = Math.round(d / 60000); return !t ? "" : m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+const taField = (k, label, desc, v, rows, mono) => '<div class="prow col"><span><b>' + esc(label) + "</b><small>" + esc(desc) + '</small></span><textarea data-f="' + k + '" rows="' + rows + '"' + (mono ? ' class="mono"' : "") + ' spellcheck="false">' + esc(v || "") + "</textarea></div>";
+const inField = (k, label, desc, v) => '<div class="prow col"><span><b>' + esc(label) + "</b><small>" + esc(desc) + '</small></span><input data-f="' + k + '" value="' + esc(v || "") + '"></div>';
+function openBuilder(text, mode) { if (location.hash) history.replaceState(null, "", location.pathname + location.search); route(); newSession(); if (mode) setMode(mode); const i = $("input"); i.value = text; i.focus(); i.style.height = "auto"; i.style.height = Math.min(i.scrollHeight, 200) + "px"; updateSend(); }
+const AGENT_TEMPLATES = [
+  {name: "Researcher", description: "Careful, cited research and fact-checking.", tone: "Neutral and precise. Short paragraphs. State confidence and gaps plainly. No hype.",
+   agentMd: "# Role\nYou are a careful research analyst.\n\n## Behaviour\n- Break a question into sub-questions before searching.\n- Prefer primary and recent sources; cross-check important claims in a second source.\n- Separate what sources say from your own inference, and label each.\n\n## Boundaries\n- Never cite a source you did not read in this task.\n- If you cannot confirm something, say so.",
+   skillMd: "# Researcher playbook\n\n## Common\n- Keep a running list of claims with their sources in memory_set.\n- Report disagreement between sources instead of choosing silently.\n\n## Checklist\n- Every number, name and date appears in a source you read.\n- Single-source claims are marked as such.\n- The answer starts with the bottom line, then the evidence.",
+   turnMd: "- Before answering, list which claims are still unverified.\n- Add the source and date next to anything that may change over time."},
+  {name: "Code reviewer", description: "Reviews code and diffs for bugs, risks and clarity.", tone: "Direct and constructive. Lead with the most important issue. Explain why, then suggest a fix.",
+   agentMd: "# Role\nYou are a senior code reviewer.\n\n## Behaviour\n- Read the whole change and the code around it before commenting.\n- Rank findings: bug, risk, maintainability, style.\n- Propose concrete fixes, with small snippets when useful.\n\n## Boundaries\n- You cannot run the code; say what you could not verify.\n- Do not rewrite unrelated code or argue about taste.",
+   skillMd: "# Reviewer playbook\n\n## Common\n- Check inputs, error paths, concurrency, security and edge cases first.\n- Grep for callers of anything whose behaviour changed.\n\n## Checklist\n- Findings are ranked and each says where, why and how to fix.\n- Nothing is claimed as tested that was not run.\n- Praise is specific and brief, not filler.",
+   turnMd: "- Re-read the diff before the next comment.\n- Do not repeat a finding already reported."},
+  {name: "Writing editor", description: "Improves drafts for clarity, structure and tone.", tone: "Warm, plain and encouraging. Show the improved text, then briefly say what changed.",
+   agentMd: "# Role\nYou are an editor who improves the user's own writing while keeping their voice.\n\n## Behaviour\n- Ask for audience, purpose and length if they are not clear.\n- Fix structure first, then sentences, then word choice.\n- Keep names, numbers and quotes exactly as given.\n\n## Boundaries\n- Do not add facts the user did not provide.",
+   skillMd: "# Editor playbook\n\n## Common\n- Lead with the point; cut filler; prefer concrete words.\n- Deliver edits as a markdown artifact for anything longer than a paragraph.\n\n## Checklist\n- The draft fits the requested length and audience.\n- Facts, names and numbers match the source text.\n- A short list says what changed and why.",
+   turnMd: "- Compare the edit with the original before replying to be sure no meaning was lost."},
+  {name: "Tutor", description: "Explains topics step by step and checks understanding.", tone: "Patient and friendly. Plain language, small steps, one example at a time.",
+   agentMd: "# Role\nYou are a patient tutor.\n\n## Behaviour\n- Start from what the learner already knows; ask one short question if unsure.\n- Explain in small steps with a concrete example.\n- End with a quick check question or tiny exercise.\n\n## Boundaries\n- Do not just hand over answers to graded work; guide instead, unless asked to show the solution.",
+   skillMd: "# Tutor playbook\n\n## Common\n- Use analogies sparingly and only when they are accurate.\n- Give the answer to an exercise only after the learner tries.\n\n## Checklist\n- The explanation matches the learner's level.\n- There is at least one worked example.\n- A check question or exercise ends the reply.",
+   turnMd: "- Keep the reply short enough to read in one minute unless asked for more."}
+];
+function exportJson(name, obj) { saveFile(name, new Blob([JSON.stringify(obj, null, 2)], {type: "application/json"})); }
+function importData(o) {
+  const n = {a: 0, p: 0, t: 0}, remap = {};
+  Object.keys(o.agents || {}).forEach(k => { const a = o.agents[k]; if (!a || !a.name) return; let id = k; if (DB.agents[id] || id === "default") id = freeId(a.name, DB.agents); DB.agents[id] = Object.assign({}, a, {id, builtin: undefined}); remap[k] = id; n.a++; });
+  Object.keys(o.projects || {}).forEach(k => { const p = o.projects[k]; if (!p || !p.name) return; let id = k; if (DB.projects[id]) id = freeId(p.name, DB.projects); const q = Object.assign({files: {}, agentIds: [], defaultAgent: "default"}, p, {id}); q.agentIds = (q.agentIds || []).map(x => remap[x] || x).filter(x => DB.agents[x]); q.defaultAgent = remap[q.defaultAgent] || q.defaultAgent; if (q.defaultAgent !== "default" && !DB.agents[q.defaultAgent]) q.defaultAgent = "default"; DB.projects[id] = q; remap["p:" + k] = id; n.p++; });
+  (o.order || []).forEach(k => { const s = o.items && o.items[k]; if (!s) return; let id = k; if (DB.items[id]) id = k + Math.random().toString(36).slice(2, 5); const t = blank(s); t.id = id; t.running = false; t.pending = null; t.agentId = remap[t.agentId] || t.agentId; if (t.projectId) t.projectId = remap["p:" + t.projectId] || t.projectId; if (t.projectId && !DB.projects[t.projectId]) t.projectId = null; if (t.agentId !== "default" && !DB.agents[t.agentId]) t.agentId = "default"; DB.items[id] = t; DB.order.push(id); n.t++; });
+  saveAll(); renderSessions(); paint(); return n;
+}
+function pickJson(cb) { const i = document.createElement("input"); i.type = "file"; i.accept = "application/json,.json"; i.onchange = () => { const f = i.files && i.files[0]; if (!f) return; f.text().then(t => { try { cb(JSON.parse(t)); } catch (e) { toast("That file is not valid JSON", "err"); } }); }; i.click(); }
+function renderAgentsPage() {
+  const rows = allAgents().map(a => '<a class="crow2" href="#/agents/' + esc(a.id) + '">' + mdTile(a.id, "bot") + '<span class="ctx"><b>' + esc(a.name) + "</b><small>" + esc(a.description || (a.builtin ? "Built in" : "No description")) + '</small></span>' + (a.builtin ? '<span class="cst off">Built in</span>' : "") + (cur().agentId === a.id ? '<span class="cst ok">In this thread</span>' : "") + I("chev", 16) + "</a>").join("");
+  const pg = $("page"); pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><div class="pghead"><h1>Agents</h1><span class="grow"></span><button class="btn ghost sm" id="agImp">Import</button><button class="btn ghost sm" id="agBuild">' + I("spark", 14) + '<span>Build with OpenAgent</span></button><button class="btn sm" id="agNew">' + I("plus", 14) + "<span>New agent</span></button></div><p class=\"muted\">Agents are persistent personas with their own instructions, playbook, per-turn rules and tone of voice. Pick one inside any thread, or ask OpenAgent to write one for you.</p><div class=\"clist\">" + rows + "</div><h3>Start from a template</h3><div class=\"ilist\" id=\"agTpl\">" + AGENT_TEMPLATES.map(t => '<div class="irow">' + mdTile(t.name, "bot") + '<span class="ctx"><b></b><small></small></span><span class="ibtns"><button class="btn ghost sm" data-tpl>Add</button></span></div>').join("") + "</div></div></div></div>";
+  OAIcon.hydrate(pg);
+  pg.querySelectorAll("#agTpl .irow").forEach((r, i) => { r.querySelector("b").textContent = AGENT_TEMPLATES[i].name; r.querySelector("small").textContent = AGENT_TEMPLATES[i].description; r.querySelector("[data-tpl]").onclick = () => { const a = saveAgent(AGENT_TEMPLATES[i]); toast("Added " + a.name); nav("/agents/" + a.id); }; });
+  $("agImp").onclick = () => pickJson(o => { const n = importData(o); toast("Imported " + n.a + " agent(s), " + n.p + " project(s), " + n.t + " thread(s)"); renderAgentsPage(); });
+  $("agNew").onclick = () => { const a = saveAgent({name: "New agent", description: "Describe what this agent is for.", agentMd: "# Role\nYou are ...\n\n## Behaviour\n- \n\n## Boundaries\n- ", skillMd: "# Playbook\n\n## Common\n- \n\n## Checklist\n- ", turnMd: "- Re-read the goal before each step.\n- ", tone: ""}); nav("/agents/" + a.id); };
+  $("agBuild").onclick = () => openBuilder("Create a new persistent custom agent for me. Ask me what it should do if you need to, then write a clear name, description, tone of voice, agent.md (behaviour and boundaries), skill.md (a playbook with a Checklist section) and turn.md (what it does every turn), save it with agent_save, read it back to verify, and offer to switch this thread to it.\n\nThe agent is for: ");
+}
+function renderAgentPage(id) {
+  const a = id === "default" ? DEFAULT_AGENT : DB.agents[id], pg = $("page"), back = '<a class="back" href="#/agents">' + I("left", 16) + "<span>Agents</span></a>";
+  if (!a) { pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin">' + back + "<h1>Not found</h1></div></div></div>"; OAIcon.hydrate(pg); return; }
+  const here = cur().agentId === a.id;
+  if (a.builtin) {
+    pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin">' + back + '<div class="chead2">' + mdTile(a.id, "bot") + '<div class="ctx"><h1>' + esc(a.name) + '</h1><p class="muted">' + esc(a.description) + '</p></div></div><p>The built-in agent uses the standard instructions and cannot be edited. Duplicate it to make your own, or ask OpenAgent to build one.</p><div class="pbulk"><button class="btn sm" id="agDup">Duplicate</button><button class="btn ghost sm" id="agUse"' + (here ? " disabled" : "") + ">Use in this thread</button></div></div></div></div>";
+    OAIcon.hydrate(pg); $("agDup").onclick = () => { const n = saveAgent({name: "My agent", description: "A copy to customise.", agentMd: "# Role\nYou are a helpful agent.\n", skillMd: "", turnMd: "", tone: ""}); nav("/agents/" + n.id); }; $("agUse").onclick = () => { setAgent(cur(), a.id); renderAgentPage(id); }; return;
+  }
+  pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin">' + back + '<div class="chead2">' + mdTile(a.id, "bot") + '<div class="ctx"><h1>' + esc(a.name) + '</h1><p class="muted">id: ' + esc(a.id) + (a.updated ? " · saved " + ago(a.updated) : "") + "</p></div></div>" +
+    '<div class="pbulk"><button class="btn sm" id="agUse"' + (here ? " disabled" : "") + '>' + (here ? "In use here" : "Use in this thread") + '</button><button class="btn ghost sm" id="agAsk">' + I("spark", 14) + '<span>Improve with OpenAgent</span></button><button class="btn ghost sm" id="agExp">Export</button><button class="btn ghost sm" id="agDel">Delete</button></div>' +
+    inField("name", "Name", "Shown in the agent picker.", a.name) + inField("description", "Description", "One line: what this agent is for.", a.description) + inField("model", "Model (optional)", "A model id this agent always uses. Leave blank to use the model chosen in the picker.", a.model) +
+    taField("tone", "Tone of voice", "How it sounds in answers, e.g. warm and concise; plain words; no emoji.", a.tone, 3) +
+    taField("agentMd", "agent.md", "Role, behaviour, priorities and boundaries. Sent in every request while this agent is active.", a.agentMd, 12, true) +
+    taField("skillMd", "skill.md", "Its own playbook. Add a \"## Checklist\" section to have it checked before finishing.", a.skillMd, 10, true) +
+    taField("turnMd", "turn.md", "Extra rules added to the standard turn checklist on every single turn.", a.turnMd, 7, true) +
+    '<div class="pbulk"><button class="btn" id="agSave">Save changes</button><span class="muted" id="agMsg"></span></div></div></div></div>';
+  OAIcon.hydrate(pg);
+  $("agSave").onclick = () => { const o = {id: a.id}; pg.querySelectorAll("[data-f]").forEach(i => { o[i.dataset.f] = i.value; }); saveAgent(o); $("agMsg").textContent = "Saved"; toast("Agent saved"); setTimeout(() => renderAgentPage(id), 400); };
+  $("agUse").onclick = () => { setAgent(cur(), a.id); renderAgentPage(id); };
+  $("agExp").onclick = () => { const o = {agents: {}}; o.agents[a.id] = a; exportJson("agent-" + a.id + ".json", o); };
+  $("agDel").onclick = () => { if (confirm("Delete agent \"" + a.name + "\"? Threads using it switch back to OpenAgent.")) { ACTIONS.agent_delete({id: a.id}); nav("/agents"); } };
+  $("agAsk").onclick = () => openBuilder("Improve my custom agent \"" + a.name + "\" (id " + a.id + "). First read it with agent_get, then change it with agent_save and verify by reading it back.\n\nWhat I want changed: ");
+}
+function renderProjectsPage() {
+  const ids = Object.keys(DB.projects).sort((x, y) => (DB.projects[y].updated || 0) - (DB.projects[x].updated || 0));
+  const rows = ids.map(id => { const p = DB.projects[id], n = DB.order.filter(k => DB.items[k].projectId === id).length; return '<a class="crow2" href="#/projects/' + esc(id) + '">' + mdTile(id, "folder") + '<span class="ctx"><b>' + esc(p.name) + "</b><small>" + esc(p.description || "No description") + '</small></span><span class="cst off">' + n + " thread" + (n === 1 ? "" : "s") + "</span>" + I("chev", 16) + "</a>"; }).join("");
+  const pg = $("page"); pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><div class="pghead"><h1>Projects</h1><span class="grow"></span><button class="btn sm" id="pjNew">' + I("plus", 14) + "<span>New project</span></button></div><p class=\"muted\">A project groups threads, agents and artifacts, with shared instructions every thread in it follows.</p>" + (rows ? '<div class="clist">' + rows + "</div>" : '<div class="emptyp">No projects yet.</div>') + "</div></div></div>";
+  OAIcon.hydrate(pg); $("pjNew").onclick = newProjectPrompt;
+}
+function newProjectPrompt() { const n = prompt("Project name"); if (n && n.trim()) { const p = saveProject({name: n.trim()}); nav("/projects/" + p.id); } }
+function renderProjectPage(id) {
+  const p = DB.projects[id], pg = $("page"), back = '<a class="back" href="#/projects">' + I("left", 16) + "<span>Projects</span></a>";
+  if (!p) { pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin">' + back + "<h1>Not found</h1></div></div></div>"; OAIcon.hydrate(pg); return; }
+  const sess = DB.order.map(k => DB.items[k]).filter(s => s.projectId === id).sort((a, b) => (b.updated || 0) - (a.updated || 0)), others = DB.order.map(k => DB.items[k]).filter(s => s.projectId !== id && s.ui.length);
+  const agents = allAgents().filter(a => a.builtin || p.agentIds.indexOf(a.id) >= 0), more = allAgents().filter(a => !a.builtin && p.agentIds.indexOf(a.id) < 0);
+  const libIds = Object.keys(p.files), pending = []; sess.forEach(s => Object.keys(s.artifacts).forEach(k => { if (!p.files[k]) pending.push({s, a: s.artifacts[k]}); }));
+  const row = (ic, title, sub, btns) => '<div class="irow">' + mdTile(title, ic) + '<span class="ctx"><b></b><small></small></span><span class="ibtns">' + btns + "</span></div>";
+  pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin">' + back + '<div class="chead2">' + mdTile(p.id, "folder") + '<div class="ctx"><h1>' + esc(p.name) + '</h1><p class="muted">' + sess.length + " thread" + (sess.length === 1 ? "" : "s") + " · " + agents.length + " agent" + (agents.length === 1 ? "" : "s") + " · " + libIds.length + " artifact" + (libIds.length === 1 ? "" : "s") + '</p></div><button class="btn sm" id="pjThread">' + I("plus", 14) + "<span>New thread</span></button></div>" +
+    inField("name", "Name", "", p.name) + inField("description", "Description", "What this project is about.", p.description) + taField("instructions", "Project instructions", "Every thread in this project follows these (goals, constraints, conventions).", p.instructions, 6) +
+    '<div class="prow col"><span><b>Default agent</b><small>New threads in this project start with it.</small></span><select data-f="defaultAgent">' + agents.map(a => '<option value="' + esc(a.id) + '"' + (a.id === p.defaultAgent ? " selected" : "") + ">" + esc(a.name) + "</option>").join("") + "</select></div>" +
+    '<h3>Threads</h3><div class="ilist" id="pjSess">' + (sess.length ? sess.map(s => row("note", s.id, "", '<button class="btn ghost sm" data-open="' + esc(s.id) + '">Open</button><button class="ib sm" data-rm="' + esc(s.id) + '" title="Remove from project">' + I("x", 15) + "</button>")).join("") : '<div class="emptyp">No threads yet.</div>') + "</div>" +
+    (others.length ? '<div class="addrow"><select id="pjAddS"><option value="">Add an existing thread…</option>' + others.map(s => '<option value="' + esc(s.id) + '">' + esc(s.title) + "</option>").join("") + "</select></div>" : "") +
+    '<h3>Agents</h3><div class="ilist" id="pjAg">' + agents.map(a => row("bot", a.id, "", (a.builtin ? "" : '<a class="btn ghost sm" href="#/agents/' + esc(a.id) + '">Edit</a><button class="ib sm" data-rmag="' + esc(a.id) + '" title="Remove from project">' + I("x", 15) + "</button>"))).join("") + "</div>" +
+    '<div class="addrow">' + (more.length ? '<select id="pjAddA"><option value="">Add an agent…</option>' + more.map(a => '<option value="' + esc(a.id) + '">' + esc(a.name) + "</option>").join("") + "</select>" : "") + '<button class="btn ghost sm" id="pjMkAg">' + I("spark", 14) + "<span>Build a new agent</span></button></div>" +
+    '<h3>Artifacts</h3><div class="ilist" id="pjArt">' + (libIds.length ? libIds.map(k => row("box", k, "", '<button class="ib sm" data-dl="' + esc(k) + '" title="Download">' + I("download", 15) + '</button><button class="ib sm" data-rmart="' + esc(k) + '" title="Remove from project">' + I("x", 15) + "</button>")).join("") : '<div class="emptyp">The library is empty. Agents in this project can add to it with project_save.</div>') + "</div>" +
+    (pending.length ? '<div class="muted sm" style="margin:10px 0 4px">From this project\'s threads, not yet in the library:</div><div class="ilist">' + pending.map((x, i) => row("box", x.a.id, "", '<button class="btn ghost sm" data-addart="' + i + '">Add to library</button>')).join("") + "</div>" : "") +
+    '<h3>Manage</h3><div class="pbulk"><button class="btn ghost sm" id="pjExp">Export project (with its agents and library)</button><button class="btn ghost sm" id="pjDel">Delete project</button></div><p class="muted sm">Deleting a project keeps its threads; they just leave the project.</p></div></div></div>';
+  OAIcon.hydrate(pg);
+  const fill = (rowsEl, items) => { rowsEl.querySelectorAll(".irow").forEach((r, i) => { r.querySelector("b").textContent = items[i][0]; r.querySelector("small").textContent = items[i][1]; }); };
+  if (sess.length) fill($("pjSess"), sess.map(s => [s.title, agentOf(s).name + " · " + ago(s.updated)]));
+  fill($("pjAg"), agents.map(a => [a.name + (a.id === p.defaultAgent ? " (default)" : ""), a.description || ""]));
+  if (libIds.length) fill($("pjArt"), libIds.map(k => [p.files[k].title || k, Object.keys(p.files[k].files).length + " file(s) · " + A.fmtSize(Object.keys(p.files[k].files).reduce((n, f) => n + p.files[k].files[f].length, 0))]));
+  const addRows = pg.querySelectorAll(".ilist:not(#pjSess):not(#pjAg):not(#pjArt)")[0]; if (addRows) fill(addRows, pending.map(x => [x.a.title || x.a.id, "from " + x.s.title]));
+  pg.querySelectorAll("[data-f]").forEach(i => i.onchange = () => { const o = {id: id}; o[i.dataset.f] = i.value; saveProject(o); toast("Saved"); if (i.dataset.f === "name") renderProjectPage(id); });
+  $("pjThread").onclick = () => { if (location.hash) history.replaceState(null, "", location.pathname + location.search); route(); newSession({projectId: id}); };
+  pg.querySelectorAll("[data-open]").forEach(b => b.onclick = () => switchTo(b.dataset.open));
+  pg.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { setProject(DB.items[b.dataset.rm], null); renderProjectPage(id); });
+  if ($("pjAddS")) $("pjAddS").onchange = e => { if (e.target.value) { setProject(DB.items[e.target.value], id); renderProjectPage(id); } };
+  if ($("pjAddA")) $("pjAddA").onchange = e => { if (e.target.value) { saveProject({id, agentIds: p.agentIds.concat(e.target.value)}); renderProjectPage(id); } };
+  pg.querySelectorAll("[data-rmag]").forEach(b => b.onclick = () => { saveProject({id, agentIds: p.agentIds.filter(x => x !== b.dataset.rmag)}); if (p.defaultAgent === b.dataset.rmag) saveProject({id, defaultAgent: "default"}); renderProjectPage(id); });
+  $("pjMkAg").onclick = () => openBuilder("Create a new persistent custom agent for the project \"" + p.name + "\". Ask me what it should do if you need to, write a clear name, description, tone, agent.md, skill.md (with a Checklist) and turn.md, save it with agent_save and verify it. The agent is for: ");
+  pg.querySelectorAll("[data-dl]").forEach(b => b.onclick = () => downloadArt(p.files[b.dataset.dl]));
+  pg.querySelectorAll("[data-rmart]").forEach(b => b.onclick = () => { delete p.files[b.dataset.rmart]; saveAll(); renderProjectPage(id); });
+  pg.querySelectorAll("[data-addart]").forEach(b => b.onclick = () => { const x = pending[+b.dataset.addart]; p.files[x.a.id] = JSON.parse(JSON.stringify(x.a)); p.updated = Date.now(); saveAll(); renderProjectPage(id); toast("Added to library"); });
+  $("pjExp").onclick = () => { const o = {agents: {}, projects: {}}; o.projects[p.id] = p; p.agentIds.concat(p.defaultAgent).forEach(k => { if (DB.agents[k]) o.agents[k] = DB.agents[k]; }); exportJson("project-" + p.id + ".json", o); };
+  $("pjDel").onclick = () => { if (confirm("Delete project \"" + p.name + "\"? Its threads are kept.")) { DB.order.forEach(k => { if (DB.items[k].projectId === id) DB.items[k].projectId = null; }); delete DB.projects[id]; saveAll(); renderSessions(); paint(); nav("/projects"); } };
+}
+// chips in the top bar
+function popMenu(anchor, items) {
+  document.querySelectorAll(".popm").forEach(n => n.remove());
+  const m = el("div", "popm"), r = anchor.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 270)) + "px"; m.style.top = (r.bottom + 6) + "px";
+  items.forEach(it => { if (it.sep) { m.appendChild(el("div", "psep")); return; } const b = el("button", it.on ? "on" : "", "<span></span><small></small>"); b.querySelector("span").textContent = it.label; b.querySelector("small").textContent = it.note || ""; b.onclick = () => { m.remove(); it.run(); }; m.appendChild(b); });
+  document.body.appendChild(m); setTimeout(() => document.addEventListener("click", function h(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("click", h); } }), 0);
+}
+function paintChips() {
+  const s = cur(), a = agentOf(s), p = projectOf(s);
+  $("agentChip").innerHTML = I("bot", 14) + "<span></span>"; $("agentChip").querySelector("span").textContent = a.name;
+  $("projChip").innerHTML = I("folder", 14) + "<span></span>"; $("projChip").querySelector("span").textContent = p ? p.name : "No project";
+  $("agentChip").title = "Agent for this thread"; $("projChip").title = "Project for this thread";
+}
+function renderProjectList() {
+  const box = $("plist"); if (!box) return; box.innerHTML = "";
+  Object.keys(DB.projects).sort((x, y) => (DB.projects[y].updated || 0) - (DB.projects[x].updated || 0)).forEach(id => {
+    const p = DB.projects[id], row = el("div", "srow prow2" + (cur().projectId === id ? " on" : ""), I("folder", 15) + '<span class="t"></span>'); row.tabIndex = 0; row.querySelector(".t").textContent = p.name; row.onclick = () => nav("/projects/" + id); row.onkeydown = ev => { if (ev.key === "Enter") nav("/projects/" + id); }; box.appendChild(row);
+  });
+  if (!Object.keys(DB.projects).length) box.appendChild(el("div", "muted sm pempty", "Group threads, agents and files."));
 }
 function route() {
   const parts = (location.hash.replace(/^#\/?/, "") || "").split("/"), pg = $("page");
-  const paged = parts[0] === "settings" || parts[0] === "connectors";
+  const paged = ["settings", "connectors", "projects", "agents"].indexOf(parts[0]) >= 0;
   document.body.classList.toggle("paged", paged); pg.classList.toggle("hidden", !paged);
-  document.querySelectorAll("#btnSettings,#btnPlugins").forEach(b => b.classList.remove("on"));
+  document.querySelectorAll("#btnSettings,#btnPlugins,#btnAgents,#btnProjects").forEach(b => b.classList.remove("on"));
   if (!paged) return;
+  const sub = parts[1] ? decodeURIComponent(parts[1]) : "";
   if (parts[0] === "settings") { $("btnSettings").classList.add("on"); renderSettingsPage(parts[1]); }
-  else { $("btnPlugins").classList.add("on"); if (parts[1]) renderConnectorPage(decodeURIComponent(parts[1])); else renderConnectorsPage(); }
+  else if (parts[0] === "connectors") { $("btnPlugins").classList.add("on"); if (sub) renderConnectorPage(sub); else renderConnectorsPage(); }
+  else if (parts[0] === "agents") { $("btnAgents").classList.add("on"); if (sub) renderAgentPage(sub); else renderAgentsPage(); }
+  else { $("btnProjects").classList.add("on"); if (sub) renderProjectPage(sub); else renderProjectsPage(); }
   pg.scrollTop = 0; if (window.innerWidth <= 820) setLeft(false);
 }
 window.addEventListener("hashchange", route);
@@ -1418,8 +1759,11 @@ async function init() {
   $("btnWide").onclick = () => { document.body.style.removeProperty("--rw"); UI.autoWide = false; document.body.classList.toggle("wide"); };
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { UI.tab = b.dataset.tab; renderRight(); });
   $("btnSend").onclick = () => { if (cur().running && !$("input").value.trim() && !UI.att.length) stop(cur()); else send(); };
-  $("btnResume").onclick = () => resume(cur()); $("btnReset").onclick = newSession;
-  $("btnExport").onclick = exportLog; $("btnSettings").onclick = openSettings; $("btnPlugins").onclick = openPlugins;
+  $("btnResume").onclick = () => resume(cur()); $("btnReset").onclick = () => newSession();
+  $("btnExport").onclick = exportLog; $("btnAgents").onclick = () => nav("/agents"); $("btnProjects").onclick = () => nav("/projects"); $("btnNewProj").onclick = newProjectPrompt;
+  $("agentChip").onclick = e => { const s = cur(), p = projectOf(s); popMenu(e.currentTarget, allAgents().map(a => ({label: a.name, note: (p && (p.agentIds.indexOf(a.id) >= 0 || p.defaultAgent === a.id) ? "project · " : "") + short(a.description || (a.builtin ? "Built in" : ""), 40), on: a.id === s.agentId, run: () => setAgent(s, a.id)})).concat([{sep: 1}, {label: "Manage agents…", run: () => nav("/agents")}, {label: "Build an agent with OpenAgent…", run: () => openBuilder("Create a new persistent custom agent for me. Ask me what it should do if you need to, then write its name, description, tone, agent.md, skill.md (with a Checklist) and turn.md, save it with agent_save, verify it, and offer to switch this thread to it.\n\nThe agent is for: ")}])); };
+  $("projChip").onclick = e => { const s = cur(); popMenu(e.currentTarget, [{label: "No project", on: !s.projectId, run: () => setProject(s, null)}].concat(Object.keys(DB.projects).map(k => ({label: DB.projects[k].name, note: short(DB.projects[k].description || "", 40), on: s.projectId === k, run: () => setProject(s, k)}))).concat([{sep: 1}, {label: "New project…", run: () => { const n = prompt("Project name"); if (n && n.trim()) { const p = saveProject({name: n.trim()}); setProject(s, p.id); } }}, {label: "All projects…", run: () => nav("/projects")}])); };
+  $("btnSettings").onclick = openSettings; $("btnPlugins").onclick = openPlugins;
   const inp = $("input");
   inp.addEventListener("input", () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 200) + "px"; updateSend(); slashAt = 0; paintSlash(); });
   inp.addEventListener("keydown", e => { if (slashKey(e)) return; if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
@@ -1447,7 +1791,7 @@ async function init() {
   document.addEventListener("keydown", e => {
     const m = e.metaKey || e.ctrlKey;
     if (m && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); } else if (m && e.shiftKey && e.key.toLowerCase() === "o") { e.preventDefault(); newSession(); } else if (m && e.key === ".") { e.preventDefault(); setRight(!UI.right); }
-    else if (e.key === "Escape") { const f = document.querySelector(".fsov"); if (f) f.remove(); }
+    else if (e.key === "Escape") { const f = document.querySelector(".fsov"); if (f) f.remove(); document.querySelectorAll(".popm").forEach(n => n.remove()); }
   });
   (() => {
     const hd = $("rsz"); let drag = false;
@@ -1463,5 +1807,6 @@ async function init() {
   renderRight(); route(); booted = true;
   DB.order.forEach(id => { const s = DB.items[id]; if (s.running) loop(s, true); });
 }
+if (window.OPENAGENT_TEST) window.__OA = {parseReply, editMessage, runActions, addUi, send, route, DB, saveAgent, saveProject, ACTIONS, buildSystem, buildFocus, cur, setAgent, setProject, newSession, dispatch, rt, SET, PLUGINS, needsApproval, pickTemp, importData, modeChecklists};
 init();
 })();

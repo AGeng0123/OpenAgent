@@ -1,74 +1,46 @@
 # OpenAgent
 
-Static GitHub Pages app that turns the FreeAI chat-completions API into a continuously running agent.
-
-Files: index.html, style.css, app.js, repo.js, icons.js, artifacts.js, config.js, plugins/, skills/, worker/ (backend)
+A static web app (GitHub Pages) that turns a chat-completions API into a long-running agent with plans, artifacts, connectors, projects and custom agents. Everything is stored in your browser.
 
 ## Deploy
-1. Upload everything (keep `plugins/`) to a repo.
-2. Edit `config.js` (`baseUrl` = your Worker URL if you use the CORS proxy, `apiKey` if calling directly).
+1. Upload everything (keep `plugins/`, `skills/`) to a repository.
+2. Edit `config.js`: `baseUrl` is your Worker URL (see `worker/`), or use Settings > Provider to bring your own key.
 3. Settings > Pages > deploy from `main`, root.
 
-## Workspace (right panel)
-- Plan: steps, substeps and descriptions the agent writes first and updates as it works.
-- Artifacts: files the agent builds (pages, apps, scripts, docs). Preview and run in a sandbox, view code, open in a tab, download (.zip for bundles).
-- Notes: saved summary, reminders for its future self (you can add some too), raw memory.
-- Context: what is sent every turn and an estimated token breakdown.
+Run the smoke test (no browser needed): `node tests/smoke.js`. Browser test of the preview bridge (needs Playwright): `python tests/e2e_preview.py`. It drives the real app code with a fake model: prose replies, multi-step plans, JSON repair, parallel reads, repeated-call blocking, edit-and-resend, agents, projects and permissions.
+
+## Using it
+- **Modes**: tick any of Search, Research, Code, Build (none = Auto). Each active mode loads `skills/mode-*.md` into the instructions and its checklist is re-shown every turn; the agent must review the checklists once before it may finish.
+- **Every turn** the model gets a STATE block: step counter, goal, plan with the NOW step, overall summary, a raw log of the current request, artifacts, memory, reminders, new user messages sent mid-run, the active agent and project, then `skills/turn.md` ("you write the next reply now").
+- **Projects** (`#/projects`): shared instructions, a default agent, threads, agents and an artifact library (`project_files`, `project_read`, `project_load`, `project_save`).
+- **Agents** (`#/agents`): persistent custom agents with name, description, optional model, tone of voice, `agent.md`, `skill.md`, `turn.md`. Start from a template, write one by hand, or ask OpenAgent (`agent_save`, `agent_get`, `agent_list`, `agent_delete`, `agent_use`; changes ask for approval). Switch a thread's agent with the chip in the top bar. Export and import as JSON.
+- **Connectors** (`#/connectors`): details for each connector, credentials, and a switch per action plus "Ask first" for write actions (`plugins/details.json`).
+- **Settings** (`#/settings/...`): model, temperature (default / fixed / dynamic), BYOK provider, agent behaviour, network, data backup and restore, appearance.
+- **Workspace** (right panel): Plan, Artifacts, Changes, Notes, Context.
+
+## Seeing and using pages
+- **Agent:** `artifact_look` opens an html, svg or markdown artifact in a hidden browser frame and returns a screenshot (attached as an image for vision models), the visible text and a numbered list of clickable or typeable elements. `artifact_interact` runs steps (click, type, key, scroll, hover, select, eval, wait) in one live page, then returns the same view. Screenshots are shown in the thread.
+- **You:** the preview toolbar has a target button (click an element and its selector and position go into your message, with a screenshot) and a camera button (attach a screenshot; Shift-click saves it). Preview sizes cycle through fit, phone and tablet.
+- Previews allow forms, modals, popups, downloads and pointer lock, and localStorage works in memory.
+- Screenshots are drawn from the page's DOM and styles, so cross-origin images and some effects may be missing.
+
+## Reliability
+- Replies are repaired before they are rejected (code fences, smart quotes, trailing commas, raw newlines, truncated JSON). A plain-prose reply to a simple question becomes the answer.
+- Independent read-only calls (fetch and plugin lookups) run in parallel; an identical call made a third time with no change in between is blocked with a hint.
+- Simple questions skip the plan and the heavy state block; long runs get the full STATE every turn.
+- Hover a sent message to copy it or edit and resend it (the thread rewinds to that point; files and notes are kept).
+
+## Files
+- `index.html`, `style.css`, `app.js`, `repo.js`, `artifacts.js`, `icons.js`, `config.js`
+- `plugins/*.js` + `plugins/index.json` + `plugins/details.json`: connectors. Use `OpenAgent.rest({...})` or `OpenAgent.register({...})`.
+- `skills/`: `turn.md`, `mode-*.md` (always applied), and optional playbooks the agent can read with `skill_get` (listed in `skills/index.json`).
+- `worker/`: Cloudflare Worker that holds the free API key and proxies requests.
+- `tests/smoke.js`: logic smoke test.
 
 ## Core actions
-plan_set, plan_update, plan_add, summary_set, remind_set, remind_clear, memory_set/get/delete,
-artifact_create, artifact_write_file, artifact_patch, artifact_read, artifact_list, artifact_delete, artifact_open, artifact_run,
-fetch, fetch_text, js, now, wait, notify, log, ask_user, plugin_help.
-
-## Plugins
-Add `plugins/yours.js` and list it in `plugins/index.json`. Use `OpenAgent.rest({...})` or `OpenAgent.register({...})`.
+plan_set, plan_update, plan_add, plan_remove, progress_get, summary_set/get, remind_set/clear, memory_set/get/delete/raw, artifact_create/write_file/patch/read/list/delete/open/run, fetch, fetch_text, js, now, wait, notify, log, ask_user, plugin_help, skill_list, skill_get, agent_*, project_*.
 
 ## Notes
-- Artifact previews run in a sandboxed iframe without same-origin access, so they cannot read your credentials, and localStorage is unavailable inside them.
-
-## v7 additions
-- Attachments: images (sent inline to vision models, auto-disabled if rejected) and text files (saved as artifacts).
-- Multi-file artifacts: all files load together when opened; unreferenced css/js are auto-included; pages can link to each other.
-- New actions: plan_remove, progress_get, summary_get, memory_raw. plan_add accepts parent/after/substeps; ids never renumber.
-- System prompt lists only recently used plugin actions; others via plugin_help.
-- UI: progress strip, editable plan, toasts, fullscreen/phone-width preview, resizable workspace, shortcuts (Cmd/Ctrl+K new task, Cmd/Ctrl+. workspace).
-
-## v9: reliability
-- STATE block (goal, plan with NOW step, artifacts, memory, recent log, reminders) is appended to the end of every request, so the model always sees its current position last.
-- The app advances the plan itself (next step activates when one is done; parents close when substeps finish).
-- Finishing with open plan steps is blocked (twice), then leftovers are marked skipped.
-- Older messages are condensed automatically into a digest; the raw log is always kept.
-- Unknown actions, missing required arguments and unknown plugin arguments return precise errors with the correct usage.
-- Low temperature, JSON mode (auto-disables if rejected), and an optional planning model for the first turn and after repeated failures.
-- Skills (skills/*.md) are optional playbooks; the skills folder is included.
-
-## v10: coding on real repositories, cited search, backend
-- Say "open owner/name and ...". The agent greps, reads and edits files; the Changes tab shows the diff. "Open pull request" commits to a new branch (never the base branch). Needs a GitHub token in Plugins (fine-grained: Contents and Pull requests, read and write, only the repos you need). It cannot run the repository's code or tests.
-- `search.web` searches Wikidata (with Wikipedia summaries) and returns numbered sources. It finds named things, not arbitrary web pages.
-- Commits, pull requests, posts and non-GET requests ask you first (Settings > Ask before changing things).
-- The `js` action now runs in an isolated sandbox: no access to the page, saved tokens or network. "Open in new tab" keeps artifacts sandboxed too.
-- Backend: see `worker/` (same secret and variable names as the deployed Worker; only needed for chat and the Notion proxy). For Notion, set the proxy in Settings to `https://YOUR-WORKER/?u={url}`. Test with `node worker/test.mjs`.
-- Remaining risk: content the agent reads can try to steer it, and GET requests are not gated, so treat private repositories with care.
-
-## v11: redesign and connectors
-- Modes: Auto, Search, Research, Code, Build. Type `/` for commands, Cmd/Ctrl+K to search threads and commands, Cmd/Ctrl+Shift+O for a new thread.
-- Connectors screen turns each plugin on or off and holds its keys.
-- Added: Wikidata, OpenAlex, Crossref, Open Library, dictionary, places, currency, World Bank, earthquakes, npm, PyPI, crates, OSV security, jsDelivr, Stack Overflow, Hacker News search, DEV, GitHub CI/PRs, calculator and encoding tools, to-dos, Python (Pyodide), GitLab, Linear, Airtable, Telegram.
-- Python downloads Pyodide from jsDelivr and can only reach that CDN.
-
-## v12
-- Fixed: reopening a thread lost the thinking and action lines (stale nodes were reused after a re-render).
-- User messages are bubbles again, not headings.
-- STATE now carries: step counter, overall summary, a raw log of the current request (thoughts, actions, outputs), memory_raw and plugin_help pointers, and any new user messages sent mid-run. Result messages also start with a STEP tag.
-- skills/turn.md ("your turn" checklist) is appended to every model request. Edit it to change the agent's habits.
-- Messages sent mid-run are queued in STATE and the agent is told to handle them while continuing.
-- Connectors and Settings are separate pages (#/connectors, #/connectors/<id>, #/settings/<section>); settings save as you change them. Search sits next to the sidebar toggle.
-
-## v13
-- Modes are combinable: tick any of Search, Research, Code, Build (Auto = none ticked). Each active mode loads its own rule file (`skills/mode-*.md`) into the instructions and re-shows its checklist in STATE every turn. Before the agent may finish, it must review the checklists once (mode review step).
-- `skills/turn.md` is still sent with every request. All skill files were rewritten.
-- New models in the picker: nemotron-3.5-lightning-free, glyph-cluster, beam-contributor, flint-v1.1 (ids used exactly as given) next to the auto/* ones.
-- Temperature: default (send nothing), fixed, or dynamic (set per step: higher when planning, writing or stuck, lower when acting).
-- "Continue with" options replace the exact-question follow-ups.
-- Settings > Provider: bring your own key (OpenAI-compatible base URL, key, model). The key stays in this browser; the provider must allow browser (CORS) requests.
-- Workspace panel: compact segmented tabs with icons, a live progress line under the title, calmer cards.
+- Artifact previews run in a sandboxed iframe without same-origin access, so they cannot read your credentials.
+- Browser storage is limited (about 5 MB). Settings > Data shows usage and exports backups.
+- Anything in `config.js` is public once deployed. Keys you type in the UI stay in your browser.
