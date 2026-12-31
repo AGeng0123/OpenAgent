@@ -3,5 +3,10 @@
  "supabase.js",
  "files.js",
  "web.js",
- "notion.js"
+ "notion.js",
+ "wikidata.js",
+ "knowledge.js",
+ "dev.js",
+ "utility.js",
+ "work.js"
 ]

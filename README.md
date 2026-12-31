@@ -2,7 +2,7 @@
 
 Static GitHub Pages app that turns the FreeAI chat-completions API into a continuously running agent.
 
-Files: index.html, style.css, app.js, icons.js, artifacts.js, config.js, plugins/*.js, plugins/index.json
+Files: index.html, style.css, app.js, repo.js, icons.js, artifacts.js, config.js, plugins/, skills/, worker/ (backend)
 
 ## Deploy
 1. Upload everything (keep `plugins/`) to a repo.
@@ -25,7 +25,6 @@ Add `plugins/yours.js` and list it in `plugins/index.json`. Use `OpenAgent.rest(
 
 ## Notes
 - Artifact previews run in a sandboxed iframe without same-origin access, so they cannot read your credentials, and localStorage is unavailable inside them.
-- The `js` action runs model-written code in the page; use trusted goals.
 
 ## v7 additions
 - Attachments: images (sent inline to vision models, auto-disabled if rejected) and text files (saved as artifacts).
@@ -42,3 +41,17 @@ Add `plugins/yours.js` and list it in `plugins/index.json`. Use `OpenAgent.rest(
 - Unknown actions, missing required arguments and unknown plugin arguments return precise errors with the correct usage.
 - Low temperature, JSON mode (auto-disables if rejected), and an optional planning model for the first turn and after repeated failures.
 - Skills (skills/*.md) are optional playbooks; the skills folder is included.
+
+## v10: coding on real repositories, cited search, backend
+- Say "open owner/name and ...". The agent greps, reads and edits files; the Changes tab shows the diff. "Open pull request" commits to a new branch (never the base branch). Needs a GitHub token in Plugins (fine-grained: Contents and Pull requests, read and write, only the repos you need). It cannot run the repository's code or tests.
+- `search.web` searches Wikidata (with Wikipedia summaries) and returns numbered sources. It finds named things, not arbitrary web pages.
+- Commits, pull requests, posts and non-GET requests ask you first (Settings > Ask before changing things).
+- The `js` action now runs in an isolated sandbox: no access to the page, saved tokens or network. "Open in new tab" keeps artifacts sandboxed too.
+- Backend: see `worker/` (same secret and variable names as the deployed Worker; only needed for chat and the Notion proxy). For Notion, set the proxy in Settings to `https://YOUR-WORKER/?u={url}`. Test with `node worker/test.mjs`.
+- Remaining risk: content the agent reads can try to steer it, and GET requests are not gated, so treat private repositories with care.
+
+## v11: redesign and connectors
+- Modes: Auto, Search, Research, Code, Build. Type `/` for commands, Cmd/Ctrl+K to search threads and commands, Cmd/Ctrl+Shift+O for a new thread.
+- Connectors screen turns each plugin on or off and holds its keys.
+- Added: Wikidata, OpenAlex, Crossref, Open Library, dictionary, places, currency, World Bank, earthquakes, npm, PyPI, crates, OSV security, jsDelivr, Stack Overflow, Hacker News search, DEV, GitHub CI/PRs, calculator and encoding tools, to-dos, Python (Pyodide), GitLab, Linear, Airtable, Telegram.
+- Python downloads Pyodide from jsDelivr and can only reach that CDN.

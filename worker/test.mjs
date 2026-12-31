@@ -1,0 +1,13 @@
+import assert from "node:assert";
+import worker, {allowedTarget} from "./worker.js";
+const env = {ALLOWED_ORIGIN: "https://a.test", FREEAI_API_KEY: "secret", PROXY_HOSTS: "api.notion.com"};
+const calls = [];
+globalThis.fetch = async (u, o) => { calls.push([String(u), o]); return new Response("ok"); };
+const call = (path, init = {}, origin = "https://a.test", e = env) => worker.fetch(new Request("https://w.test" + path, {...init, headers: {Origin: origin, ...init.headers}}), e);
+assert.equal((await call("/chat/completions", {method: "POST", body: "{}"}, "https://evil.test")).status, 403);
+assert.equal((await call("/chat/completions", {method: "POST", body: "{}"}, "https://a.test", {})).status, 500);
+assert.equal((await worker.fetch(new Request("https://w.test/chat/completions", {method: "POST", body: "{}", headers: {Origin: "https://a.test"}, duplex: "half"}), env)).status, 200);
+assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer secret");
+for (const bad of ["http://api.notion.com/", "https://127.0.0.1/", "https://localhost/", "https://evil.com/", "https://api.notion.com.evil.com/"]) assert.equal(allowedTarget(bad, ["api.notion.com"]), null, bad);
+assert.equal((await call("/?u=" + encodeURIComponent("https://evil.com"))).status, 403);
+console.log("worker tests passed");

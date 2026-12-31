@@ -1,0 +1,15 @@
+# Matches the deployed Worker "openagent". The FREEAI_API_KEY secret already stored in Cloudflare is kept.
+# Deploy: cd worker && npx wrangler deploy
+name = "openagent"
+main = "worker.js"
+compatibility_date = "2026-12-30"
+
+[vars]
+ALLOWED_ORIGIN = "https://ageng0123.github.io"
+PROXY_HOSTS = "api.notion.com"
+
+# Per-IP rate limit: the Origin check alone does not stop scripts that fake it.
+[[ratelimits]]
+name = "RATE"
+namespace_id = "1001"
+simple = { limit = 120, period = 60 }
