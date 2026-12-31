@@ -50,7 +50,7 @@ window.OAArt = (() => {
   function build(art, id, mdfn) {
     const files = art.files, entry = art.entry && files[art.entry] != null ? art.entry : pickEntry(files), ext = extOf(entry), src = String(files[entry] == null ? "" : files[entry]);
     const head = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
-    let pre = "<script>window.__oaid=" + JSON.stringify(String(id)) + ";<\/script>" + HOOK;
+    let pre = "<script>window.__oaid=" + JSON.stringify(String(id)) + ";<\/script>" + HOOK + BRIDGE;
     const extra = {css: "", js: "", warn: ""};
     const addOrphans = used => {
       orphans(files, entry).forEach(k => {
@@ -85,10 +85,200 @@ window.OAArt = (() => {
   function run(art, id, ms, mdfn) {
     return new Promise(res => {
       const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals");
-      f.style.cssText = "position:fixed;left:-9999px;top:0;width:800px;height:600px;border:0;visibility:hidden";
-      const logs = []; const h = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t !== "nav") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); }; };
+      f.style.cssText = "position:fixed;left:0;top:0;width:800px;height:600px;border:0;opacity:.002;pointer-events:none;z-index:-1";
+      const logs = []; const h = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t !== "nav" && d.t !== "rpc") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); }; };
       window.addEventListener("message", h); f.srcdoc = build(art, id, mdfn); document.body.appendChild(f);
       setTimeout(() => { window.removeEventListener("message", h); f.remove(); res(logs); }, Math.min(Math.max(ms || 2500, 500), 15000));
+    });
+  }
+
+  // Runs INSIDE the artifact page (serialized with toString): lets the app look at and drive the page.
+  function bridge() {
+    var ID = window.__oaid, els = [], H = {}, XH = "http://www.w3.org/1999/xhtml";
+    try { void window.localStorage; } catch (e) {
+      var mk = function () { var d = {}; return { getItem: function (k) { return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; }, setItem: function (k, v) { d[k] = String(v); }, removeItem: function (k) { delete d[k]; }, clear: function () { d = {}; }, key: function (i) { return Object.keys(d)[i] || null; }, get length() { return Object.keys(d).length; } }; };
+      try { Object.defineProperty(window, "localStorage", { value: mk(), configurable: true }); Object.defineProperty(window, "sessionStorage", { value: mk(), configurable: true }); } catch (x) {}
+    }
+    function post(m) { try { var o = { oa: 1, id: ID, t: "rpc" }; for (var k in m) o[k] = m[k]; parent.postMessage(o, "*"); } catch (e) {} }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function vis(e) { var r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; var cs = getComputedStyle(e); return cs.visibility !== "hidden" && cs.display !== "none" && +cs.opacity > 0; }
+    function esc(s) { return window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/[^a-zA-Z0-9_-]/g, "\\$&"); }
+    function sel(e) {
+      if (e.id && document.querySelectorAll("#" + esc(e.id)).length === 1) return "#" + esc(e.id);
+      var p = [], n = e;
+      while (n && n.nodeType === 1 && n !== document.body && p.length < 5) {
+        var s = n.tagName.toLowerCase();
+        if (n.id) { p.unshift("#" + esc(n.id)); break; }
+        var par = n.parentElement;
+        if (par) { var sib = [].filter.call(par.children, function (c) { return c.tagName === n.tagName; }); if (sib.length > 1) s += ":nth-of-type(" + (sib.indexOf(n) + 1) + ")"; }
+        p.unshift(s); n = n.parentElement;
+      }
+      return p.join(" > ");
+    }
+    function label(e) { return String(e.getAttribute("aria-label") || e.innerText || e.value || e.placeholder || e.title || e.alt || e.name || "").replace(/\s+/g, " ").trim().slice(0, 60); }
+    function rect(e) { var r = e.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; }
+    function desc(e) { return { tag: e.tagName.toLowerCase(), label: label(e), selector: sel(e), rect: rect(e) }; }
+    var INTER = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=checkbox],[role=menuitem],[onclick],[tabindex]:not([tabindex="-1"]),[contenteditable=""],[contenteditable=true],canvas';
+    H.outline = function () {
+      els = []; var out = [];
+      [].forEach.call(document.querySelectorAll(INTER), function (e) {
+        if (out.length >= 60 || !vis(e)) return;
+        var i = els.push(e) - 1, o = { i: i, tag: e.tagName.toLowerCase(), label: label(e), selector: sel(e), rect: rect(e) };
+        if (e.type && e.tagName !== "BUTTON") o.type = e.type;
+        if (e.tagName === "INPUT" || e.tagName === "TEXTAREA" || e.tagName === "SELECT") { if (e.type !== "password") o.value = String(e.value).slice(0, 60); }
+        if (e.checked) o.checked = true; if (e.disabled) o.disabled = true;
+        if (e.tagName === "A") o.href = e.getAttribute("href");
+        out.push(o);
+      });
+      var de = document.documentElement;
+      return { title: document.title, viewport: { w: innerWidth, h: innerHeight, scrollY: Math.round(scrollY), pageH: de.scrollHeight }, text: (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500), elements: out };
+    };
+    function find(a) {
+      if (a.i != null && els[a.i]) return els[a.i];
+      if (a.selector) { try { var e = document.querySelector(a.selector); if (e) return e; } catch (x) {} }
+      if (a.text) {
+        var t = String(a.text).toLowerCase().trim(), best = null, loose = null;
+        [].forEach.call(document.querySelectorAll(INTER + ",h1,h2,h3,h4,label,li,p,span,div,td,th"), function (e) {
+          if (!vis(e)) return; var l = String(e.innerText || e.value || e.getAttribute("aria-label") || e.placeholder || "").toLowerCase().replace(/\s+/g, " ").trim();
+          if (l === t) { if (!best || e.matches(INTER)) best = e; } else if (!loose && l.indexOf(t) >= 0 && l.length < t.length + 40) loose = e;
+        });
+        if (best || loose) return best || loose;
+      }
+      if (a.x != null && a.y != null) return document.elementFromPoint(a.x, a.y);
+      return null;
+    }
+    function need(a) { var e = find(a); if (!e) throw new Error("No element found for " + JSON.stringify(a) + ". Call artifact_look to get current element indexes and selectors."); return e; }
+    function fire(e, type, x, y, extra) {
+      var o = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0, buttons: (type === "mouseup" || type === "pointerup" || type === "click") ? 0 : 1 }; for (var k in extra || {}) o[k] = extra[k];
+      var C = (type.indexOf("pointer") === 0 && window.PointerEvent) ? PointerEvent : MouseEvent; return e.dispatchEvent(new C(type, o));
+    }
+    H.click = function (a) {
+      var e = need(a), byPoint = a.x != null && a.y != null && a.i == null && !a.selector && !a.text;
+      if (!byPoint && e.scrollIntoView) e.scrollIntoView({ block: "center", inline: "center" });
+      var r = e.getBoundingClientRect(), x = byPoint ? a.x : r.left + r.width / 2, y = byPoint ? a.y : r.top + r.height / 2, t = byPoint ? e : (document.elementFromPoint(x, y) || e);
+      if (!byPoint && t !== e && !e.contains(t)) t = e;
+      ["pointerover", "mouseover", "pointermove", "mousemove", "pointerdown", "mousedown"].forEach(function (n) { fire(t, n, x, y); });
+      try { if (t.focus) t.focus(); } catch (x2) {}
+      ["pointerup", "mouseup"].forEach(function (n) { fire(t, n, x, y); });
+      fire(t, "click", x, y); if (a.double) { fire(t, "click", x, y); fire(t, "dblclick", x, y); }
+      return { clicked: desc(t) };
+    };
+    H.hover = function (a) { var e = need(a), r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; ["pointerover", "mouseover", "mouseenter", "pointermove", "mousemove"].forEach(function (n) { fire(e, n, x, y); }); return { hovered: desc(e) }; };
+    function setVal(e, v) {
+      if (e.isContentEditable) { e.textContent = v; return; }
+      var proto = e.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : e.tagName === "SELECT" ? HTMLSelectElement.prototype : HTMLInputElement.prototype, d = Object.getOwnPropertyDescriptor(proto, "value");
+      if (d && d.set) d.set.call(e, v); else e.value = v;
+    }
+    var KC = { Enter: 13, Escape: 27, " ": 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Tab: 9, Backspace: 8, Delete: 46 };
+    function keyInit(k, a) { var kc = KC[k] || (k.length === 1 ? k.toUpperCase().charCodeAt(0) : 0), code = a && a.code || (k.length === 1 ? (/[a-z]/i.test(k) ? "Key" + k.toUpperCase() : /\d/.test(k) ? "Digit" + k : k === " " ? "Space" : "") : k); return { key: k, code: code, keyCode: kc, which: kc, bubbles: true, cancelable: true, shiftKey: !!(a && a.shift), ctrlKey: !!(a && a.ctrl), altKey: !!(a && a.alt), metaKey: !!(a && a.meta) }; }
+    H.type = function (a) {
+      var e = need(a); if (e.focus) e.focus();
+      if (a.clear) { setVal(e, ""); e.dispatchEvent(new Event("input", { bubbles: true })); }
+      var s = String(a.text == null ? "" : a.text);
+      for (var i = 0; i < s.length; i++) {
+        var ch = s[i], ki = keyInit(ch, null); e.dispatchEvent(new KeyboardEvent("keydown", ki)); e.dispatchEvent(new KeyboardEvent("keypress", ki));
+        setVal(e, (e.isContentEditable ? e.textContent : e.value) + ch);
+        try { e.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: ch })); } catch (x) { e.dispatchEvent(new Event("input", { bubbles: true })); }
+        e.dispatchEvent(new KeyboardEvent("keyup", ki));
+      }
+      e.dispatchEvent(new Event("change", { bubbles: true }));
+      if (a.submit) { var d = e.dispatchEvent(new KeyboardEvent("keydown", keyInit("Enter"))); e.dispatchEvent(new KeyboardEvent("keyup", keyInit("Enter"))); if (d && e.form && e.form.requestSubmit) e.form.requestSubmit(); }
+      return { typed: s.length + " characters", into: desc(e), value: e.isContentEditable ? e.textContent.slice(0, 80) : String(e.value).slice(0, 80) };
+    };
+    H.select = function (a) {
+      var e = need(a); if (e.tagName !== "SELECT") throw new Error("Not a <select>"); var hit = null;
+      [].forEach.call(e.options, function (o) { if (String(o.value) === String(a.value) || o.text.trim() === String(a.value)) hit = o; });
+      if (!hit) throw new Error("No option " + JSON.stringify(a.value) + ". Options: " + [].map.call(e.options, function (o) { return o.text.trim(); }).join(", "));
+      setVal(e, hit.value); e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true })); return { selected: hit.text.trim() };
+    };
+    H.key = function (a) {
+      var k = String(a.key || ""); if (!k) throw new Error("key is required, e.g. \"Enter\" or \"ArrowLeft\"");
+      var t = (a.i != null || a.selector) ? need(a) : (document.activeElement && document.activeElement !== document.body ? document.activeElement : document.body);
+      t.dispatchEvent(new KeyboardEvent("keydown", keyInit(k, a))); if (k.length === 1 || k === "Enter") t.dispatchEvent(new KeyboardEvent("keypress", keyInit(k, a)));
+      return sleep(Math.min(+a.hold || 0, 3000)).then(function () { t.dispatchEvent(new KeyboardEvent("keyup", keyInit(k, a))); return { pressed: k }; });
+    };
+    H.scroll = function (a) {
+      if (a.i != null || a.selector) { var e = need(a); e.scrollIntoView({ block: "center" }); }
+      else if (a.to === "top") scrollTo(0, 0); else if (a.to === "bottom") scrollTo(0, document.documentElement.scrollHeight);
+      else if (a.y != null) scrollTo(0, +a.y); else scrollBy(0, +a.dy || innerHeight * 0.8);
+      return { scrollY: Math.round(scrollY), pageH: document.documentElement.scrollHeight };
+    };
+    H.eval = function (a) {
+      var code = String(a.code || ""), r; try { r = (0, eval)("(" + code + "\n)"); } catch (e) { r = (0, eval)(code); }
+      return Promise.resolve(r).then(function (v) { var s; try { s = typeof v === "string" ? v : JSON.stringify(v); } catch (e) { s = String(v); } return { value: s === undefined ? "undefined" : s.slice(0, 2000) }; });
+    };
+    H.pick = function () {
+      return new Promise(function (resolve, reject) {
+        var box = document.createElement("div"); box.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;border:2px solid #0f6e6e;background:rgba(15,110,110,.18);border-radius:3px;transition:all .05s;display:none"; document.documentElement.appendChild(box);
+        var old = document.documentElement.style.cursor; document.documentElement.style.cursor = "crosshair";
+        function stop() { document.removeEventListener("mousemove", mv, true); document.removeEventListener("click", ck, true); document.removeEventListener("keydown", kd, true); box.remove(); document.documentElement.style.cursor = old; clearTimeout(to); }
+        function mv(ev) { var e = ev.target; if (!e || e === box) return; var r = e.getBoundingClientRect(); box.style.display = "block"; box.style.left = r.left + "px"; box.style.top = r.top + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px"; }
+        function ck(ev) { ev.preventDefault(); ev.stopPropagation(); var e = ev.target; stop(); var d = desc(e); d.html = e.outerHTML.slice(0, 300); resolve(d); }
+        function kd(ev) { if (ev.key === "Escape") { stop(); reject(new Error("Cancelled")); } }
+        var to = setTimeout(function () { stop(); reject(new Error("Timed out waiting for a click")); }, 55000);
+        document.addEventListener("mousemove", mv, true); document.addEventListener("click", ck, true); document.addEventListener("keydown", kd, true);
+      });
+    };
+    H.screenshot = function (a) {
+      return new Promise(function (resolve, reject) {
+        try {
+          var de = document.documentElement, W = Math.max(1, innerWidth), vh = innerHeight, total = Math.max(de.scrollHeight, vh), full = !!a.full_page, hh = full ? Math.min(total, 5000) : vh, sy = full ? 0 : Math.round(scrollY);
+          var src = [].slice.call(de.querySelectorAll("*")), clone = de.cloneNode(true), dst = [].slice.call(clone.querySelectorAll("*"));
+          for (var i = 0; i < src.length && i < dst.length && i < 2500; i++) {
+            var s = src[i], d = dst[i], tn = s.tagName;
+            if (tn === "SCRIPT" || tn === "NOSCRIPT") { d.textContent = ""; continue; }
+            if (tn === "STYLE" || tn === "LINK" || tn === "META" || tn === "TITLE" || tn === "HEAD") continue;
+            var cs = getComputedStyle(s), t = ""; for (var j = 0; j < cs.length; j++) { if (cs[j] === "-webkit-text-fill-color") continue; t += cs[j] + ":" + cs.getPropertyValue(cs[j]) + ";"; }
+            d.setAttribute("style", t);
+            if (tn === "CANVAS") { try { var im = document.createElement("img"); im.src = s.toDataURL(); im.setAttribute("style", t); d.parentNode.replaceChild(im, d); } catch (e) {} }
+            else if (tn === "TEXTAREA") d.textContent = s.value;
+            else if (tn === "INPUT") { d.setAttribute("value", s.value); if (s.checked) d.setAttribute("checked", ""); else d.removeAttribute("checked"); }
+            else if (tn === "SELECT") { [].forEach.call(d.options, function (o, k) { if (s.options[k] && s.options[k].selected) o.setAttribute("selected", ""); else o.removeAttribute("selected"); }); }
+          }
+          var wrap = document.createElement("div"); wrap.setAttribute("xmlns", XH);
+          [].forEach.call(clone.querySelectorAll("head style"), function (st) { wrap.appendChild(st); });
+          var body = clone.querySelector("body"); if (body) wrap.appendChild(body);
+          var bg = getComputedStyle(document.body).backgroundColor, dbg = getComputedStyle(de).backgroundColor, tr = "rgba(0, 0, 0, 0)", base = (dbg && dbg !== tr) ? dbg : ((bg && bg !== tr) ? bg : "#fff");
+          var xml = new XMLSerializer().serializeToString(wrap);
+          var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + hh + '" viewBox="0 ' + sy + " " + W + " " + hh + '"><rect x="0" y="' + sy + '" width="' + W + '" height="' + hh + '" fill="' + base + '"/><foreignObject x="0" y="0" width="' + W + '" height="' + total + '">' + xml + "</foreignObject></svg>";
+          var img = new Image();
+          img.onload = function () {
+            try {
+              var sc = Math.min(1, (a.max_width || 1100) / W), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(W * sc)); c.height = Math.max(1, Math.round(hh * sc));
+              var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+              resolve({ data: c.toDataURL("image/jpeg", a.quality || 0.78), w: c.width, h: c.height });
+            } catch (e) { reject(new Error("This browser blocked reading the screenshot (" + e.name + "). Use the text and element list instead.")); }
+          };
+          img.onerror = function () { reject(new Error("Could not render a screenshot of this page")); };
+          img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+        } catch (e) { reject(e); }
+      });
+    };
+    window.addEventListener("message", function (ev) {
+      var d = ev.data; if (!d || !d.oa || d.cmd == null || ev.source !== parent) return;
+      Promise.resolve().then(function () { if (!H[d.cmd]) throw new Error("Unknown command " + d.cmd); return H[d.cmd](d.args || {}); }).then(function (r) { post({ rid: d.rid, ok: true, result: r }); }, function (e) { post({ rid: d.rid, ok: false, error: String(e && e.message || e) }); });
+    });
+  }
+  const BRIDGE = "<script>(" + bridge.toString() + ")();<\/script>";
+  function rpc(win, id, cmd, args, timeout) {
+    return new Promise((res, rej) => {
+      const rid = "r" + Math.random().toString(36).slice(2); let t;
+      const h = e => { const d = e.data; if (d && d.oa && d.t === "rpc" && d.id === id && d.rid === rid) { clearTimeout(t); window.removeEventListener("message", h); d.ok ? res(d.result) : rej(new Error(d.error || "failed")); } };
+      t = setTimeout(() => { window.removeEventListener("message", h); rej(new Error("The page did not respond (" + cmd + ")")); }, timeout || 8000);
+      window.addEventListener("message", h); win.postMessage({oa: 1, cmd, args: args || {}, rid}, "*");
+    });
+  }
+  function session(art, o, mdfn) {
+    o = o || {};
+    return new Promise((res, rej) => {
+      const id = "s" + Date.now() + Math.random().toString(36).slice(2, 5), f = document.createElement("iframe"), w = o.width || 1024, h = o.height || 720, logs = [];
+      f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock");
+      f.style.cssText = "position:fixed;left:0;top:0;width:" + w + "px;height:" + h + "px;border:0;background:#fff;opacity:.002;pointer-events:none;z-index:-1";
+      const lh = e => { const d = e.data; if (d && d.oa && d.id === id && d.t !== "rpc" && d.t !== "nav") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); };
+      window.addEventListener("message", lh); let done = false;
+      f.onload = () => { if (done) return; done = true; setTimeout(() => res({id, logs, call: (c, a, t) => rpc(f.contentWindow, id, c, a, t), close: () => { window.removeEventListener("message", lh); f.remove(); }}), o.settle || 700); };
+      f.srcdoc = build(art, id, mdfn); document.body.appendChild(f);
+      setTimeout(() => { if (!done) { done = true; window.removeEventListener("message", lh); f.remove(); rej(new Error("The page did not finish loading")); } }, 10000);
     });
   }
   const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -114,5 +304,5 @@ window.OAArt = (() => {
     end.setUint32(0, 0x06054b50, true); end.setUint16(8, names.length, true); end.setUint16(10, names.length, true); end.setUint32(12, cs, true); end.setUint32(16, off, true);
     return new Blob(chunks.concat(cen, [new Uint8Array(end.buffer)]), {type: "application/zip"});
   }
-  return {norm, slug, extOf, size, fmtSize, pickEntry, detect, kind, runnable, build, run, zip, esc};
+  return {norm, slug, extOf, size, fmtSize, pickEntry, detect, kind, runnable, build, run, zip, esc, rpc, session};
 })();

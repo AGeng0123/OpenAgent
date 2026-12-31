@@ -1,0 +1,62 @@
+// Smoke test: node tests/smoke.js  (run from the repository root; no browser needed)
+const fs = require("fs"), assert = require("assert");
+const mk = () => { const store = {}; const f = function () {};
+  const p = new Proxy(f, {
+    get(t, k) { if (k === Symbol.toPrimitive) return () => ""; if (k === "then") return undefined; if (k === "length") return 0; if (k === Symbol.iterator) return function* () {};
+      if (k === "classList") return {add() {}, remove() {}, toggle() {}, contains() { return false; }}; if (k === "style") return {setProperty() {}, removeProperty() {}};
+      if (k === "dataset") return store; if (k === "isConnected") return true; if (k === "querySelectorAll") return () => []; if (k === "getBoundingClientRect") return () => ({left: 0, bottom: 0}); if (k in store) return store[k]; return p; },
+    set(t, k, v) { store[k] = v; return true; }, apply() { return p; }}); return p; };
+const DOC = mk(); global.window = global; global.NodeFilter = {SHOW_TEXT: 4}; global.OPENAGENT_TEST = true;
+global.document = new Proxy({}, {get(t, k) { if (k === "addEventListener") return () => {}; if (k === "documentElement") return {setAttribute() {}}; if (k === "body") return DOC; if (k === "visibilityState") return "visible"; if (k === "createTreeWalker") return () => ({nextNode() { return null; }}); if (k === "head") return {appendChild(sc) { try { (0, eval)(fs.readFileSync(String(sc.src).split("?")[0], "utf8")); } catch (e) { console.error("plugin", sc.src, e.message); } if (sc.onload) sc.onload(); }}; if (k === "createElement") return () => mk(); if (k === "querySelectorAll") return () => []; return () => mk(); }});
+const ls = {}; global.localStorage = {getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem(k) { delete ls[k]; }};
+global.location = {hash: "", pathname: "/", search: ""}; global.history = {replaceState() {}}; global.innerWidth = 1400; global.matchMedia = () => ({matches: false});
+global.requestAnimationFrame = f => setTimeout(f, 0); global.addEventListener = () => {}; global.navigator = {};
+let MODEL_REPLIES = [];
+global.fetch = async (u, o) => { if (/chat\/completions/.test(String(u))) { const content = MODEL_REPLIES.shift() || '{"thought":"","actions":[],"done":true,"final":"fallback"}'; return {ok: true, status: 200, json: async () => ({choices: [{message: {content}}], usage: {}}), text: async () => JSON.stringify({choices: [{message: {content}}]}), headers: {get: () => "application/json"}}; } return fileFetch(u); };
+const fileFetch = async u => { const f = String(u).split("?")[0]; if (fs.existsSync(f)) return {ok: true, json: async () => JSON.parse(fs.readFileSync(f)), text: async () => fs.readFileSync(f, "utf8")}; throw new Error("no file " + u); };
+global.setReplies = a => { MODEL_REPLIES = a.slice(); };
+global.OPENAGENT_CONFIG = {apiKey: "x", baseUrl: "https://x", model: "m", proxy: ""}; global.confirm = () => true; global.prompt = () => "X"; global.URL.createObjectURL = () => ""; global.Image = function () {};
+process.on("unhandledRejection", e => { console.error("UNHANDLED", e && e.stack || e); process.exit(1); });
+for (const f of ["config.js", "icons.js", "artifacts.js", "repo.js", "app.js"]) (0, eval)(fs.readFileSync(f, "utf8"));
+setTimeout(async () => {
+  const T = window.__OA; let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
+  const ag = T.saveAgent({name: "Pirate Pete", description: "pirate", tone: "Arr", agentMd: "# Role\nPirate", skillMd: "## Checklist\n- x", turnMd: "Say arr", model: "flint-v1.1"});
+  const pj = T.saveProject({name: "Treasure", instructions: "Find gold", agentIds: [ag.id], defaultAgent: ag.id});
+  T.newSession({projectId: pj.id}); const s = T.cur();
+  ok(s.agentId === ag.id && s.projectId === pj.id, "new thread in project uses default agent");
+  const sys = T.buildSystem(s).text; ok(sys.includes("ACTIVE AGENT: Pirate Pete") && sys.includes("PROJECT: Treasure") && sys.includes("agent_save"), "system prompt");
+  const f = T.buildFocus(s).text; ok(f.includes("AGENT: Pirate Pete") && f.includes("Say arr") && f.includes("STEP") && f.includes("YOUR TURN"), "focus block");
+  ok((await T.ACTIONS.agent_get({id: ag.id})).model === "flint-v1.1", "agent model");
+  s.artifacts.a1 = {id: "a1", title: "A", files: {"i.html": "hi"}, entry: "i.html", version: 1};
+  await T.ACTIONS.project_save({id: "a1"}, {s}); ok((await T.ACTIONS.project_read({id: "a1", path: "i.html"}, {s})) === "hi", "project library");
+  ok(T.needsApproval("agent_save", {}) && !T.needsApproval("github.me", {}), "approval rules");
+  ok(Object.keys(T.PLUGINS).length >= 38, "all plugins load (" + Object.keys(T.PLUGINS).length + ")");
+  T.PLUGINS.fake = {id: "fake", description: "x", auth: [], actions: {go: {description: "d", args: {}, run() { return 1; }}}};
+  const r = T.rt(s); ok((await T.dispatch(s, r, r.token, "fake.go", {})) === 1, "plugin runs");
+  T.SET.denied = ["fake.go"]; let denied = false; try { await T.dispatch(s, r, r.token, "fake.go", {}); } catch (e) { denied = /disabled/.test(e.message); } ok(denied, "disabled action refused");
+  const back = JSON.parse(JSON.stringify({agents: T.DB.agents, projects: T.DB.projects, order: T.DB.order, items: T.DB.items})), before = T.DB.order.length;
+  const imp = T.importData(back); ok(imp.a === 1 && imp.p === 1 && T.DB.order.length > before, "import merges without overwriting");
+  for (const h of ["#/settings/model", "#/settings/provider", "#/settings/data", "#/connectors", "#/connectors/repo", "#/connectors/github", "#/connectors/wikipedia", "#/agents", "#/agents/default", "#/agents/" + ag.id, "#/projects", "#/projects/" + pj.id]) { location.hash = h; T.route(); }
+  ok(T.parseReply('```json\n{"thought":"x","actions":[{"action":"now","args":{}},],"done":false,}\n```').actions.length === 1, "repairs fences and trailing commas");
+  ok(T.parseReply('{"thought":"a\nb","actions":[],"done":true,"final":"hi').final === "hi", "repairs truncated JSON and raw newlines");
+  ok(T.parseReply("just prose") === null, "prose is not JSON");
+  T.PLUGINS.fk = {id: "fk", description: "x", auth: [], actions: {get: {description: "d", args: {q: ""}, async run(a) { return "r" + a.q; }}}};
+  const P2 = {actions: [{action: "fk.get", args: {q: 1}}, {action: "fk.get", args: {q: 2}}, {action: "fk.get", args: {q: 1}}, {action: "fk.get", args: {q: 1}}], results: []}; s.pending = P2; s.sigs = [];
+  await T.runActions(s, r, r.token); ok(P2.results.length === 4 && P2.results[1].ok && P2.results[0].ok && P2.results[2].ok && !P2.results[3].ok, "parallel reads; third identical call blocked");
+  s.running = false; s.pending = null; const msgs0 = s.messages.length; s.messages.push({role: "user", content: "hi"}, {role: "assistant", content: "yo"}); const ue = T.addUi(s, {cls: "user", text: "hi"}); ue.mi = msgs0; T.addUi(s, {cls: "step", kind: "note", text: "yo"});
+  ok(T.editMessage(s, ue) && s.messages.length === msgs0 && !s.ui.includes(ue), "edit rewinds the thread");
+  T.SET.stream = false; T.SET.jsonMode = false; T.SET.stepDelay = 0;
+  const waitDone = async sess => { for (let i = 0; i < 100 && (sess.running || T.rt(sess).looping); i++) await new Promise(r2 => setTimeout(r2, 20)); };
+  T.newSession(); T.cur().agentId = "default"; let s3 = T.cur(); T.DB.projects[pj.id] && (s3.projectId = null);
+  s3.ui.length = 0; s3.messages.length = 0; global.setReplies([ "Paris is the capital of France." ]); T.send("capital of France?"); await waitDone(s3);
+  ok(s3.finished && s3.ui.some(e => e.cls === "final" && /Paris/.test(e.text)), "plain prose reply becomes the final answer");
+  T.newSession(); s3 = T.cur(); global.setReplies([ '{"thought":"plan","actions":[{"action":"plan_set","args":{"steps":["look","answer"]}},{"action":"now","args":{}}],"done":false}', '{"thought":"","actions":[{"action":"plan_update","args":{"id":"1","status":"done"}},{"action":"plan_update","args":{"id":"2","status":"done"}}],"done":true,"final":"All done."}' ]); T.send("do a two step thing"); await waitDone(s3);
+  ok(s3.finished && s3.plan.length === 2 && s3.plan.every(x => x.status === "done") && s3.ui.some(e => e.cls === "final" && e.text === "All done."), "multi-step run completes with a plan");
+  window.OAArt.session = async () => ({logs: [], close() {}, call: async c => c === "outline" ? {title: "T", viewport: {w: 1024, h: 720, scrollY: 0, pageH: 720}, text: "Hello", elements: [{i: 0, tag: "button", label: "Go", selector: "#go", rect: {x: 1, y: 2, w: 3, h: 4}}]} : c === "screenshot" ? {data: "data:image/jpeg;base64,AAAA", w: 10, h: 10} : {ok: 1}});
+  T.newSession(); s3 = T.cur(); s3.artifacts.pg = {id: "pg", title: "Page", files: {"index.html": "<h1>x</h1>"}, entry: "index.html", version: 1, type: "html"};
+  global.setReplies(['{"thought":"look","actions":[{"action":"plan_set","args":{"steps":["look"]}},{"action":"artifact_interact","args":{"id":"pg","steps":[{"type":"click","i":0}]}}],"done":false}', '{"thought":"","actions":[{"action":"plan_update","args":{"id":"1","status":"done"}}],"done":true,"final":"Looks fine."}']); T.SET.vision = true; T.send("check the page"); await waitDone(s3);
+  ok(s3.messages.some(m => m.images && m.images.length === 1 && /ACTION RESULTS/.test(m.content) && /attached as an image/.test(m.content)), "screenshots from artifact_interact are attached to the next model message");
+  ok(s3.finished, "run with a visual check finishes");
+  await T.ACTIONS.agent_delete({id: ag.id}); ok(T.cur().agentId === "default", "deleting an agent resets threads");
+  console.log("smoke ok (" + n + " checks)"); process.exit(0);
+}, 1200);

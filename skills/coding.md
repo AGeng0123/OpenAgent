@@ -2,10 +2,11 @@
 
 ## Common
 - Deliver working code, not a sketch. Complete files, no placeholders, no TODO.
-- Multiple files load together: index.html, style.css, app.js. Classic scripts sharing globals. No import/export between files, no localStorage, avoid external CDNs.
+- Multiple files load together: index.html, style.css, app.js. Classic scripts sharing globals. No import/export between files, avoid external CDNs. localStorage works but is in-memory only.
 - Make the UI responsive (viewport meta tag, flexible layout) and usable by touch.
 - Keep state in variables; keep each file under about 300 lines.
 - After artifact_create, call artifact_run. Read the console output, fix with artifact_patch, and run again until there are no errors. Run once more after your last edit.
+- For pages, call artifact_look to see the result and artifact_interact to click through the main flow.
 
 ## Branch: web app
 - Structure: index.html (semantic markup), style.css (layout, readable typography), app.js (logic).
@@ -23,5 +24,6 @@
 - artifact_run returned no errors and the console output matches the intent, after the last edit.
 - All files referenced from the HTML exist in the artifact.
 - No placeholders, no unfinished functions.
-- Works at phone width.
+- artifact_look shows the intended layout, and artifact_interact confirmed the main flow.
+- Works at phone width (artifact_look with width 390).
 - The final answer names the artifact and describes controls or usage in a few lines.
