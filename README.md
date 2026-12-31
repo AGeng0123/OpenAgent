@@ -55,3 +55,20 @@ Add `plugins/yours.js` and list it in `plugins/index.json`. Use `OpenAgent.rest(
 - Connectors screen turns each plugin on or off and holds its keys.
 - Added: Wikidata, OpenAlex, Crossref, Open Library, dictionary, places, currency, World Bank, earthquakes, npm, PyPI, crates, OSV security, jsDelivr, Stack Overflow, Hacker News search, DEV, GitHub CI/PRs, calculator and encoding tools, to-dos, Python (Pyodide), GitLab, Linear, Airtable, Telegram.
 - Python downloads Pyodide from jsDelivr and can only reach that CDN.
+
+## v12
+- Fixed: reopening a thread lost the thinking and action lines (stale nodes were reused after a re-render).
+- User messages are bubbles again, not headings.
+- STATE now carries: step counter, overall summary, a raw log of the current request (thoughts, actions, outputs), memory_raw and plugin_help pointers, and any new user messages sent mid-run. Result messages also start with a STEP tag.
+- skills/turn.md ("your turn" checklist) is appended to every model request. Edit it to change the agent's habits.
+- Messages sent mid-run are queued in STATE and the agent is told to handle them while continuing.
+- Connectors and Settings are separate pages (#/connectors, #/connectors/<id>, #/settings/<section>); settings save as you change them. Search sits next to the sidebar toggle.
+
+## v13
+- Modes are combinable: tick any of Search, Research, Code, Build (Auto = none ticked). Each active mode loads its own rule file (`skills/mode-*.md`) into the instructions and re-shows its checklist in STATE every turn. Before the agent may finish, it must review the checklists once (mode review step).
+- `skills/turn.md` is still sent with every request. All skill files were rewritten.
+- New models in the picker: nemotron-3.5-lightning-free, glyph-cluster, beam-contributor, flint-v1.1 (ids used exactly as given) next to the auto/* ones.
+- Temperature: default (send nothing), fixed, or dynamic (set per step: higher when planning, writing or stuck, lower when acting).
+- "Continue with" options replace the exact-question follow-ups.
+- Settings > Provider: bring your own key (OpenAI-compatible base URL, key, model). The key stays in this browser; the provider must allow browser (CORS) requests.
+- Workspace panel: compact segmented tabs with icons, a live progress line under the title, calmer cards.

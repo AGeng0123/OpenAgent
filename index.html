@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#f7f8f8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>OpenAgent</title>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <div class="app">
@@ -15,11 +15,10 @@
   <aside id="left" class="side left">
     <div class="lh">
       <div class="logo"><span class="mark"><i data-i="spark" data-s="15"></i></span><span class="wordmark">OpenAgent</span></div>
-      <button id="btnLeftClose" class="ib" title="Close sidebar" aria-label="Close sidebar"><i data-i="left"></i></button>
+      <div class="lbtns"><button id="btnSearch" class="ib" title="Search (⌘K)" aria-label="Search"><i data-i="search"></i></button><button id="btnLeftClose" class="ib" title="Close sidebar" aria-label="Close sidebar"><i data-i="left"></i></button></div>
     </div>
     <button id="btnReset" class="newtask"><i data-i="plus" data-s="17"></i><span>New thread</span><kbd>⌘⇧O</kbd></button>
     <nav class="menu">
-      <button id="btnPalette"><i data-i="search"></i><span>Search</span><kbd>⌘K</kbd></button>
       <button id="btnPlugins"><i data-i="plug"></i><span>Connectors</span></button>
       <button id="btnExport"><i data-i="download"></i><span>Export thread</span></button>
       <button id="btnSettings"><i data-i="sliders"></i><span>Settings</span></button>
@@ -29,7 +28,7 @@
 
   <section class="center">
     <header class="top">
-      <button id="btnLeft" class="ib" title="Menu" aria-label="Open sidebar"><i data-i="left"></i></button>
+      <button id="btnLeft" class="ib" title="Open sidebar" aria-label="Open sidebar"><i data-i="left"></i></button><button id="btnSearchTop" class="ib" title="Search (⌘K)" aria-label="Search"><i data-i="search"></i></button>
       <div class="crumb"><button id="ttl" class="ttl" title="Rename thread">New thread</button><span id="status" class="pill" data-s="idle">Ready</span></div>
       <div class="grow"></div>
       <button id="btnResume" class="btn hidden"><i data-i="play" data-s="13"></i><span>Resume</span></button>
@@ -56,12 +55,12 @@
           <div id="tray" class="tray hidden"></div>
           <textarea id="input" rows="1" placeholder="Ask anything. Type / for commands" enterkeyhint="send" autocapitalize="sentences" aria-label="Message"></textarea>
           <div class="crow">
-            <div id="modes" class="modes" role="radiogroup" aria-label="Mode">
+            <div id="modes" class="modes" role="group" aria-label="Modes (pick any; Auto means none)">
               <button data-mode="auto" role="radio" title="Let the agent decide"><i data-i="spark" data-s="14"></i><span>Auto</span></button>
-              <button data-mode="search" role="radio" title="Quick answer with sources"><i data-i="globe" data-s="14"></i><span>Search</span></button>
-              <button data-mode="research" role="radio" title="Several searches, then a report"><i data-i="doc" data-s="14"></i><span>Research</span></button>
-              <button data-mode="code" role="radio" title="Work on a repository"><i data-i="code" data-s="14"></i><span>Code</span></button>
-              <button data-mode="build" role="radio" title="Make an app or document"><i data-i="box" data-s="14"></i><span>Build</span></button>
+              <button data-mode="search" role="radio" title="Quick answer with sources (combine with other modes)"><i data-i="globe" data-s="14"></i><span>Search</span></button>
+              <button data-mode="research" role="radio" title="Several searches, then a report (combine with other modes)"><i data-i="doc" data-s="14"></i><span>Research</span></button>
+              <button data-mode="code" role="radio" title="Work on a repository (combine with other modes)"><i data-i="code" data-s="14"></i><span>Code</span></button>
+              <button data-mode="build" role="radio" title="Make an app or document (combine with other modes)"><i data-i="box" data-s="14"></i><span>Build</span></button>
             </div>
             <div class="cr">
               <button id="modelchip" class="chipbtn" title="Choose model"><span id="modelname">model</span><i data-i="chev" data-s="13"></i></button>
@@ -82,13 +81,14 @@
         <div class="disclaimer">OpenAgent can make mistakes. Check important results.</div>
       </div>
     </main>
+    <section id="page" class="page hidden" aria-live="polite"></section>
   </section>
 
   <div id="scrimR" class="scrim"></div>
   <aside id="right" class="side right">
     <div id="rsz" class="rsz" title="Drag to resize"></div>
     <div class="rh">
-      <div class="rtitle">Workspace</div>
+      <div class="rhead"><div class="rtitle">Workspace</div><div id="rsub" class="rsub"></div></div>
       <div class="grow"></div>
       <button id="btnWide" class="ib" title="Expand panel" aria-label="Expand panel"><i data-i="expand" data-s="17"></i></button>
       <button id="btnRightClose" class="ib" title="Close" aria-label="Close workspace"><i data-i="x"></i></button>
@@ -110,10 +110,10 @@
   </aside>
   <div id="toasts" class="toasts"></div>
 </div>
-<script src="config.js?v=11"></script>
-<script src="icons.js?v=11"></script>
-<script src="artifacts.js?v=11"></script>
-<script src="repo.js?v=11"></script>
-<script src="app.js?v=11"></script>
+<script src="config.js?v=13"></script>
+<script src="icons.js?v=13"></script>
+<script src="artifacts.js?v=13"></script>
+<script src="repo.js?v=13"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
