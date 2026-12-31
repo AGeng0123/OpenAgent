@@ -563,3 +563,15 @@ button{transition:background .15s,color .15s,transform .08s}button:active:not(:d
 /* v17: artifact preview + agent screenshots */
 .vp-preview.tablet iframe{max-width:820px;margin:0 auto;border-radius:18px;border:6px solid var(--fg)}
 .line .shot{display:block;max-width:100%;max-height:260px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:zoom-in}
+
+/* v17: About page, hero identity, images in answers */
+.disclaimer a{color:var(--fg2);text-decoration:underline;text-underline-offset:2px}
+.disclaimer a:hover{color:var(--fg)}
+.pgin a{color:var(--acc);text-decoration:none}
+.pgin a:hover{text-decoration:underline}
+.pgin .card p{margin:0 0 10px;font-size:14px;line-height:1.6;color:var(--fg2)}
+.pgin .card p:last-child{margin-bottom:0}
+.pgin .card .lg span:first-child{color:var(--fg2)}
+.pgin .card .pbulk{margin-top:4px}
+.hero-mark{display:grid}
+.answer .body img.ansimg{display:block;max-width:100%;border:1px solid var(--line);border-radius:12px;margin:10px 0;background:#fff}

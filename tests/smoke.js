@@ -44,7 +44,7 @@ setTimeout(async () => {
   T.SET.denied = ["fake.go"]; let denied = false; try { await T.dispatch(s, r, r.token, "fake.go", {}); } catch (e) { denied = /disabled/.test(e.message); } ok(denied, "disabled action refused");
   const back = JSON.parse(JSON.stringify({agents: T.DB.agents, projects: T.DB.projects, order: T.DB.order, items: T.DB.items})), before = T.DB.order.length;
   const imp = T.importData(back); ok(imp.a === 1 && imp.p === 1 && T.DB.order.length > before, "import merges without overwriting");
-  for (const h of ["#/settings/model", "#/settings/provider", "#/settings/data", "#/connectors", "#/connectors/repo", "#/connectors/github", "#/connectors/wikipedia", "#/agents", "#/agents/default", "#/agents/" + ag.id, "#/projects", "#/projects/" + pj.id]) { location.hash = h; T.route(); }
+  for (const h of ["#/settings/model", "#/settings/provider", "#/settings/data", "#/settings/about", "#/connectors", "#/connectors/repo", "#/connectors/github", "#/connectors/wikipedia", "#/agents", "#/agents/default", "#/agents/" + ag.id, "#/projects", "#/projects/" + pj.id]) { location.hash = h; T.route(); }
   ok(T.parseReply('```json\n{"thought":"x","actions":[{"action":"now","args":{}},],"done":false,}\n```').actions.length === 1, "repairs fences and trailing commas");
   ok(T.parseReply('{"thought":"a\nb","actions":[],"done":true,"final":"hi').final === "hi", "repairs truncated JSON and raw newlines");
   ok(T.parseReply("just prose") === null, "prose is not JSON");
@@ -65,6 +65,37 @@ setTimeout(async () => {
   global.setReplies(['{"thought":"look","actions":[{"action":"plan_set","args":{"steps":["look"]}},{"action":"artifact_interact","args":{"id":"pg","steps":[{"type":"click","i":0}]}}],"done":false}', '{"thought":"","actions":[{"action":"plan_update","args":{"id":"1","status":"done"}}],"done":true,"final":"Looks fine."}']); T.SET.vision = true; T.send("check the page"); await waitDone(s3);
   ok(s3.messages.some(m => m.images && m.images.length === 1 && /ACTION RESULTS/.test(m.content) && /attached as an image/.test(m.content)), "screenshots from artifact_interact are attached to the next model message");
   ok(s3.finished, "run with a visual check finishes");
+  // ---- identity: the agent knows what it is and who made it ----
+  const SYSID = T.buildSystem(T.cur()).text;
+  ok(/OpenAgent/.test(SYSID) && SYSID.includes("Andy Geng") && SYSID.includes("github.com/AGeng0123/OpenAgent"), "identity and creator are in the system prompt");
+  ok(/not ChatGPT/.test(SYSID), "the prompt refuses other product identities");
+  ok(T.APP.version && T.APP.creator === "Andy Geng", "app facts exist");
+  // ---- answer hygiene: no compliance chatter, no repeats ----
+  const dirty = "I built the timer.\n\n## Checklist\n- artifact_run passed\n- Responsive at 390px\n\nMode checklist: all items met.\nUse **Start** to begin.\n\nI have reviewed the mode checklists and everything is satisfied.";
+  const cleaned = T.cleanFinal(dirty, false);
+  ok(!/checklist/i.test(cleaned) && /built the timer/.test(cleaned) && /Start/.test(cleaned), "compliance chatter is stripped: " + JSON.stringify(cleaned));
+  ok(T.cleanFinal(dirty, true).includes("Checklist"), "a question about checklists keeps the text");
+  ok(T.cleanFinal("The answer is 42.\n\nDetails live here.\n\nThe answer is 42.\n\nDetails live here.", false) === "The answer is 42.\n\nDetails live here.", "an answer written twice is collapsed");
+  ok(T.cleanFinal("Long paragraph that should only be said once at all.\n\nLong paragraph that should only be said once at all.", false).split("Long paragraph").length === 2, "duplicate paragraphs are dropped");
+  ok(T.cleanFinal("```js\nconsole.log(1)\nconsole.log(1)\n```\n\nText.", false).split("console.log(1)").length === 3, "code blocks are left alone");
+  ok(T.cleanFinal("Sure. Sure. Sure. Here is the plan that follows.", false) === "Sure. Here is the plan that follows.", "a stuck sentence loop is collapsed");
+  ok(T.cleanFinal("Here is your packing list.\n\n## Checklist\n- [ ] Passport\n- [x] Tickets", false).includes("Passport"), "a checklist written for the user survives");
+  ok(!T.cleanFinal("Done.\n\n## Checklist\n- artifact_run: no errors\n- Responsive at 390px", false).includes("artifact_run"), "a compliance checklist is removed");
+  ok(T.cleanFinal("```yaml\ndone: true\nmode: fast\n```", false).includes("done: true"), "code that looks like meta survives");
+  // ---- repeated generation: identical work is a no-op ----
+  T.newSession(); const s4 = T.cur(); s4.ui.length = 0; s4.messages.length = 0;
+  s4.artifacts.z = {id: "z", title: "Z", files: {"a.txt": "hi"}, entry: "a.txt", version: 3, updated: 1};
+  const same = await T.ACTIONS.artifact_create({id: "z", title: "Z", files: {"a.txt": "hi"}}, {s: s4});
+  ok(same.unchanged && s4.artifacts.z.version === 3, "creating identical content changes nothing");
+  ok((await T.ACTIONS.artifact_write_file({id: "z", path: "a.txt", content: "hi"}, {s: s4})).unchanged, "rewriting identical file content changes nothing");
+  T.PLUGINS.fw = {id: "fw", description: "x", auth: [], actions: {put: {description: "d", args: {v: ""}, async run(a) { return "w" + a.v; }}}};
+  const P3 = {actions: [{action: "fw.put", args: {v: 1}}, {action: "fw.put", args: {v: 1}}], results: []}; s4.pending = P3; s4.sigs = [];
+  await T.runActions(s4, r, r.token); ok(P3.results[0].ok && !P3.results[1].ok && /already run/.test(P3.results[1].output), "a write is never repeated with the same input");
+  s4.pending = null; s4.running = false;
+  T.newSession(); const s5 = T.cur(); s5.ui.length = 0; s5.messages.length = 0;
+  global.setReplies(['{"thought":"","actions":[],"done":true}', '{"thought":"","actions":[],"done":true,"final":"Here it is."}']);
+  T.send("say hi"); await waitDone(s5);
+  ok(s5.ui.some(e => e.cls === "final" && e.text === "Here it is."), "a done reply with no answer asks once instead of showing Done");
   await T.ACTIONS.agent_delete({id: ag.id}); ok(T.cur().agentId === "default", "deleting an agent resets threads");
   console.log("smoke ok (" + n + " checks)"); process.exit(0);
 }, 1200);

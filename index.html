@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>OpenAgent</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%230f6e6e%27/%3E%3Cpath d=%27M16 6l2.6 7.4L26 16l-7.4 2.6L16 26l-2.6-7.4L6 16l7.4-2.6z%27 fill=%27white%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <div class="app">
@@ -24,6 +24,7 @@
       <button id="btnPlugins"><i data-i="plug"></i><span>Connectors</span></button>
       <button id="btnExport"><i data-i="download"></i><span>Export thread</span></button>
       <button id="btnSettings"><i data-i="sliders"></i><span>Settings</span></button>
+      <button id="btnAbout"><i data-i="spark"></i><span>About</span></button>
     </nav>
     <div class="lscroll"><div class="sechd"><button id="btnProjects" class="sec2">Projects</button><button id="btnNewProj" class="ib sm" title="New project" aria-label="New project"><i data-i="plus" data-s="16"></i></button></div><div id="plist"></div><div class="sechd"><span class="sec2 plain">Threads</span></div><div id="slist"></div></div>
   </aside>
@@ -50,7 +51,9 @@
       </div></div>
       <button id="toBottom" class="tobottom hidden" title="Jump to latest" aria-label="Jump to latest"><i data-i="down" data-s="18"></i></button>
       <div class="hero">
+        <div class="hero-mark"><i data-i="spark" data-s="26"></i></div>
         <h1 id="greet">What do you want to know or build?</h1>
+        <p class="hero-sub">OpenAgent plans, searches, codes and builds, then hands you the result. It runs in your browser; nothing is kept on a server.</p>
       </div>
       <div class="dock">
         <div id="composer" class="composer">
@@ -81,7 +84,7 @@
           <button class="sg" data-mode="build" data-send="Build a polished pomodoro timer as a multi-file app I can run in the preview."><i data-i="box" data-s="16"></i><span><b>Build an app</b><small>Run it in the preview</small></span></button>
           <button class="sg" data-mode="auto" data-attach="1"><i data-i="clip" data-s="16"></i><span><b>Analyze a file</b><small>Attach text or images</small></span></button>
         </div>
-        <div class="disclaimer">OpenAgent can make mistakes. Check important results.</div>
+        <div class="disclaimer"><span id="disclaimerTxt">OpenAgent can make mistakes. Check important results.</span> · <a href="#/settings/about">About</a></div>
       </div>
     </main>
     <section id="page" class="page hidden" aria-live="polite"></section>
@@ -113,10 +116,10 @@
   </aside>
   <div id="toasts" class="toasts"></div>
 </div>
-<script src="config.js?v=16"></script>
-<script src="icons.js?v=16"></script>
-<script src="artifacts.js?v=16"></script>
-<script src="repo.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="config.js?v=17"></script>
+<script src="icons.js?v=17"></script>
+<script src="artifacts.js?v=17"></script>
+<script src="repo.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
