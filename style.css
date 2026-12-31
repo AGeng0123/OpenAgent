@@ -319,3 +319,29 @@ body.resizing{user-select:none;cursor:col-resize}body.resizing .side{transition:
   body.l-open #scrimL{display:block;position:fixed;inset:0;background:rgba(20,20,18,.4);z-index:45}
   body.l-open #btnLeft{display:grid}.hero h1{font-size:32px}.ttl{max-width:30vw}#btnWide{display:none}
 }
+
+/* citations, sources, diffs, highlighting */
+.body a.cite{display:inline-block;min-width:17px;padding:0 4px;margin:0 1px;border-radius:99px;background:var(--soft2);color:var(--fg2);font:600 11px/17px var(--sans);text-align:center;text-decoration:none;vertical-align:2px}
+.body a.cite:hover{background:var(--acc);color:var(--accfg)}
+.sources{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.source{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:8px;width:220px;max-width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);text-decoration:none;font-size:13px;line-height:1.4}
+.source:hover{border-color:var(--acc)}
+.source b{grid-row:span 2;font:600 11px var(--mono);color:var(--muted)}
+.source .st1,.source .sh{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.source .sh{color:var(--muted);font-size:11.5px}
+.repo-n{font:600 14px var(--mono);word-break:break-all}.repo-b{overflow-wrap:anywhere}
+.repo-a{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.repo-a:empty{display:none}.repo-a a{text-decoration:none}
+.btn:disabled{opacity:.5;cursor:default}
+.dfile{border:1px solid var(--line);border-radius:14px;background:var(--panel);margin-bottom:12px;overflow:hidden}
+.dfile summary{display:flex;align-items:center;gap:8px;padding:9px 12px;cursor:pointer;font:12.5px var(--mono)}
+.dfile .dp{flex:1;min-width:0;word-break:break-all}.da{color:var(--ok)}.dd{color:var(--err)}
+.diff{max-height:420px;overflow:auto;background:var(--code);border-block:1px solid var(--line);font:12px/1.6 var(--mono);white-space:pre;tab-size:2}
+.diff div{padding:0 12px;min-width:max-content}.diff .add{background:var(--ok-soft)}.diff .del{background:var(--err-soft)}.diff .hunk{color:var(--teal)}
+.dfile>.btn{margin:8px 10px}
+.codeview.ap{max-height:40vh;flex:none;white-space:pre-wrap;word-break:break-word}
+.tk-c{color:var(--muted);font-style:italic}.tk-s{color:var(--ok)}.tk-k{color:var(--acc)}.tk-n{color:var(--teal)}
+@media(max-width:1100px){.tabs button{padding:0 8px;gap:5px}}
+@media(max-width:600px){.tabs{padding:0 4px}.tabs button{flex:1 1 auto;justify-content:center;padding:0 2px;gap:3px;font-size:12.5px}.tabs button .ic{display:none}.tabs b{padding:0 4px;min-width:15px;font-size:10px}}
+/* five tabs: drop the icons unless the panel is wide */
+body:not(.wide) .tabs button .ic{display:none}
+body:not(.wide) .tabs button{padding-inline:8px;gap:5px}
+@media(max-width:600px){body:not(.wide) .tabs button{padding-inline:2px;gap:3px}}

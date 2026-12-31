@@ -26,10 +26,6 @@ OpenAgent.rest({
   id: "crypto", description: "CoinGecko prices (no key)", base: "https://api.coingecko.com/api/v3",
   actions: { price: {description: "Price. ids like 'bitcoin,ethereum'", args: {ids: "bitcoin", vs_currencies: "usd"}, path: "/simple/price", query: ["ids", "vs_currencies"]} }
 });
-OpenAgent.rest({
-  id: "discord", description: "Post to a Discord channel via webhook", auth: [{key: "webhook", label: "Webhook URL"}],
-  base: "", actions: {}
-});
 OpenAgent.register({
   id: "discord", description: "Post to a Discord channel via webhook", auth: [{key: "webhook", label: "Webhook URL"}],
   actions: { post: {description: "Send a message", args: {content: ""}, run: (a, ctx) => ctx.http(ctx.creds().webhook, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({content: a.content})})} }

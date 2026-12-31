@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#faf9f5">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>OpenAgent</title>
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div class="app">
@@ -67,6 +67,7 @@
           <input id="file" type="file" multiple class="hidden">
         </div>
         <div id="suggest" class="suggest">
+          <button class="sg"><i data-i="git" data-s="15"></i><span>Work on a GitHub repo</span></button>
           <button class="sg"><i data-i="globe" data-s="15"></i><span>Build a small web app</span></button>
           <button class="sg"><i data-i="news" data-s="15"></i><span>Summarize Hacker News</span></button>
           <button class="sg"><i data-i="sun" data-s="15"></i><span>Weather report</span></button>
@@ -89,21 +90,24 @@
     <div id="tabs" class="tabs">
       <button data-tab="plan" class="on"><i data-i="list" data-s="16"></i><span>Plan</span><b id="bd-plan"></b></button>
       <button data-tab="art"><i data-i="box" data-s="16"></i><span>Artifacts</span><b id="bd-art"></b></button>
+      <button data-tab="chg"><i data-i="code" data-s="16"></i><span>Changes</span><b id="bd-chg"></b></button>
       <button data-tab="notes"><i data-i="note" data-s="16"></i><span>Notes</span><b id="bd-notes"></b></button>
       <button data-tab="ctx"><i data-i="gauge" data-s="16"></i><span>Context</span></button>
     </div>
     <div class="panes">
       <div id="pane-plan" class="pane"></div>
       <div id="pane-art" class="pane hidden"></div>
+      <div id="pane-chg" class="pane hidden"></div>
       <div id="pane-notes" class="pane hidden"></div>
       <div id="pane-ctx" class="pane hidden"></div>
     </div>
   </aside>
   <div id="toasts" class="toasts"></div>
 </div>
-<script src="config.js?v=9"></script>
-<script src="icons.js?v=9"></script>
-<script src="artifacts.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="config.js?v=10"></script>
+<script src="icons.js?v=10"></script>
+<script src="artifacts.js?v=10"></script>
+<script src="repo.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

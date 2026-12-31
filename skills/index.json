@@ -14,5 +14,9 @@
  {
   "name": "writing",
   "description": "Documents, summaries, emails and reports delivered as markdown artifacts."
+ },
+ {
+  "name": "repo",
+  "description": "Changing code in an existing GitHub repository: explore, edit, review the diff, open a pull request."
  }
 ]
