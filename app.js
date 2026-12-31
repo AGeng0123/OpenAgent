@@ -88,11 +88,11 @@ const isBusy = (s, a) => s.running && a.lastRun === s.runId;
 const SKILLS = {index: [], text: {}, turn: "", modes: {}};
 const DEFAULT_TURN = "Before you reply: (1) read STEP and NOW and do that step. (2) If a new user message is listed, handle it and keep the current work going. (3) Check the last action results honestly; failures are failures. (4) Verify a step before marking it done with plan_update; add notes. (5) Update summary_set at milestones and remind_set for your future self. (6) Use plugin_help for plugin actions and memory_raw for details you no longer see. (7) Never claim work that no result confirms.";
 async function loadSkills() {
-  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=15"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
-  try { SKILLS.turn = await (await fetch("skills/turn.md?v=15")).text(); } catch (e) {}
+  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=16"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
+  try { SKILLS.turn = await (await fetch("skills/turn.md?v=16")).text(); } catch (e) {}
   try {
-    SKILLS.index = await (await fetch("skills/index.json?v=15")).json();
-    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=15")).text(); } catch (e) {} }));
+    SKILLS.index = await (await fetch("skills/index.json?v=16")).json();
+    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=16")).text(); } catch (e) {} }));
   } catch (e) { console.warn("skills", e); }
 }
 function skillParts(text) {
@@ -367,15 +367,44 @@ const modesOn = () => (SET.modes || []).filter(m => m !== "auto" && MODES[m]);
 function paintModes() { const on = modesOn(); document.querySelectorAll("#modes button").forEach(b => { const m = b.dataset.mode, v = m === "auto" ? !on.length : on.indexOf(m) >= 0; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(v)); }); }
 function setMode(m) { SET.modes = m === "auto" || !MODES[m] ? [] : [m]; SET.mode = SET.modes[0] || "auto"; saveSet(); paintModes(); }
 function toggleMode(m) { if (m === "auto" || !MODES[m]) return setMode("auto"); const on = modesOn(), i = on.indexOf(m); if (i >= 0) on.splice(i, 1); else on.push(m); SET.modes = on; SET.mode = on[0] || "auto"; saveSet(); paintModes(); }
-function paintModel() { $("modelname").textContent = SET.model.replace(/^auto\//, "").replace(/:free$/, ""); $("modelchip").title = "Model: " + SET.model; }
+// ---------- UnoRouter free models (served through the Worker, which holds the key) ----------
+const UNO = "unorouter/", UNO_AUTO = "unorouter/auto";
+let unoIds = [UNO + "gpt-oss-120b:free", UNO + "qwen-sea-lion-v5-27b:free"], unoLoaded = false;
+const cooling = {};
+async function loadUno() {
+  if (unoLoaded) return false;
+  try {
+    const r = await fetch(CFG.baseUrl.replace(/\/$/, "") + "/models", {signal: AbortSignal.timeout(8000)});
+    const ids = r.ok ? ((await r.json()).data || []).map(m => m.id).filter(id => String(id).startsWith(UNO)) : [];
+    if (!ids.length) return false;
+    unoIds = ids; unoLoaded = true; return true;
+  } catch (e) { return false; }
+}
+// Stronger coding and agent families first; anything unknown goes last.
+const unoRank = id => { const i = [/coder|codestral|devstral/i, /gpt-oss-120b/i, /glm/i, /deepseek/i, /kimi/i, /qwen/i, /llama.*70b|nemotron|mistral/i].findIndex(re => re.test(id)); return i < 0 ? 99 : i; };
+// Free models allow about one request a minute each, so Auto moves to the next one that is not cooling down.
+function pickUno() {
+  const now = Date.now(), list = unoIds.slice().sort((a, b) => unoRank(a) - unoRank(b));
+  return list.find(id => !(cooling[id] > now)) || list.sort((a, b) => cooling[a] - cooling[b])[0];
+}
+const cool = (id, secs) => { cooling[id] = Date.now() + secs * 1000; };
+const retrySecs = res => { const n = parseInt(res.headers.get("retry-after"), 10); return n > 0 ? Math.min(n, 3600) : 60; };
+async function concreteModel(id) { if (byokOn() || id !== UNO_AUTO) return id; await loadUno(); return pickUno(); }
+function paintModel() { $("modelname").textContent = SET.model === UNO_AUTO ? "auto-rotate" : SET.model.replace(/^(auto|unorouter)\//, "").replace(/:free$/, ""); $("modelchip").title = "Model: " + SET.model; }
 function openModels() {
   const box = $("models"); if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
   box.innerHTML = "";
   if (byokOn()) { const b = el("button", "", "<span>Using your own key</span><small>" + esc(SET.model) + " · change in Settings</small>"); b.onclick = () => { box.classList.add("hidden"); nav("/settings/provider"); }; box.appendChild(b); box.classList.remove("hidden"); return; }
-  MODELS.concat(MODELS.some(m => m[0] === SET.model) ? [] : [[SET.model, "Current"]]).forEach(([id, note]) => {
-    const b = el("button", id === SET.model ? "on" : "", "<span></span><small></small>"); b.querySelector("span").textContent = id; b.querySelector("small").textContent = note;
-    b.onclick = () => { SET.model = id; saveSet(); paintModel(); box.classList.add("hidden"); }; box.appendChild(b);
-  });
+  const fill = () => {
+    box.innerHTML = "";
+    const rows = MODELS.concat([[UNO_AUTO, "UnoRouter"]], unoIds.map(id => [id, "UnoRouter"]));
+    if (!rows.some(m => m[0] === SET.model)) rows.push([SET.model, "Current"]);
+    rows.forEach(([id, note]) => {
+      const b = el("button", id === SET.model ? "on" : "", "<span></span><small></small>"); b.querySelector("span").textContent = id === UNO_AUTO ? "auto-rotate free" : id.replace(UNO, ""); b.querySelector("small").textContent = note; b.title = id;
+      b.onclick = () => { SET.model = id; saveSet(); paintModel(); box.classList.add("hidden"); }; box.appendChild(b);
+    });
+  };
+  fill(); loadUno().then(changed => { if (changed && !byokOn()) fill(); });
   box.classList.remove("hidden");
 }
 const COMMANDS = [
@@ -708,10 +737,10 @@ window.OpenAgent = {
   }
 };
 async function loadPlugins() {
-  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=15")).json()); } catch (e) { console.warn("details", e); }
+  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=16")).json()); } catch (e) { console.warn("details", e); }
   try {
     const list = await (await fetch("plugins/index.json")).json();
-    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=15"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
+    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=16"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
   } catch (e) { console.warn("plugins", e); }
 }
 
@@ -1163,7 +1192,7 @@ async function compact(s, r, tok) {
   try {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
     const res = await fetch(apiUrl(), {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + apiKey()},
-      body: JSON.stringify({model: SET.model, temperature: 0.1, messages: [{role: "system", content: "You condense an AI agent's working log into a short factual digest. Plain text, at most 220 words. Keep exact identifiers (artifact ids, file names, step ids, URLs, numbers). Cover: the goal, what has been done, key results, what failed and why, what remains. No preamble."}, {role: "user", content: (digest ? "PREVIOUS DIGEST:\n" + digest + "\n\n" : "") + "NEW LOG TO FOLD IN:\n" + logTxt}]})});
+      body: JSON.stringify({model: await concreteModel(SET.model), temperature: 0.1, messages: [{role: "system", content: "You condense an AI agent's working log into a short factual digest. Plain text, at most 220 words. Keep exact identifiers (artifact ids, file names, step ids, URLs, numbers). Cover: the goal, what has been done, key results, what failed and why, what remains. No preamble."}, {role: "user", content: (digest ? "PREVIOUS DIGEST:\n" + digest + "\n\n" : "") + "NEW LOG TO FOLD IN:\n" + logTxt}]})});
     clearTimeout(t);
     if (res.ok) { const j = await res.json(), c = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content; if (c && c.trim()) digest = c.trim().slice(0, 2400); }
   } catch (e) {}
@@ -1222,10 +1251,13 @@ function pickTemp(s) {
 }
 async function callModel(s, r, tok) {
   let delay = 2000, usePlanner = !!SET.plannerModel && SET.plannerModel !== SET.model && ((!s.plan.length && s.steps === 0) || (s.fails || 0) >= 3), jsonMode = !!SET.jsonMode, tempOff = false; if (byokOn()) usePlanner = false;
+  if (!byokOn() && (agentOf(s).model || SET.model).startsWith(UNO)) usePlanner = false;
+  let rejected = 0, switched = 0;
   while (tok === r.token) {
     r.abortCtl = new AbortController(); const ctl = r.abortCtl; const TO = usePlanner ? 180000 : REQ_TIMEOUT;
     let timer = setTimeout(() => ctl.abort(), TO); const bump = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), TO); };
     r.raw = ""; r.gotFirst = false; r.gotFinal = false;
+    let autoUsed = "";
     try {
       let temp = tempOff ? null : pickTemp(s);
       const SYS = buildSystem(s), F = buildFocus(s), nIn = F.inboxN;
@@ -1239,18 +1271,27 @@ async function callModel(s, r, tok) {
       const parts = {rules: tok4(SYS.parts.rules), plugins: tok4(SYS.parts.plugins), convo: tok4(convo)}; Object.keys(F.parts).forEach(k => { parts[k] = tok4(F.parts[k]); });
       s.ctx = {parts, total: Object.keys(parts).reduce((n, k) => n + parts[k], 0), msgs: tail.length, allMsgs: s.messages.length};
       setPhase(s, "Connecting…");
-      const body = {model: usePlanner ? SET.plannerModel : (agentOf(s).model || SET.model), messages: msgs}; if (temp != null) body.temperature = temp; if (jsonMode) body.response_format = {type: "json_object"}; if (SET.stream) body.stream = true;
+      const chosen = usePlanner ? SET.plannerModel : (agentOf(s).model || SET.model), model = await concreteModel(chosen), auto = model !== chosen, uno = model.startsWith(UNO);
+      if (auto && cooling[model] > Date.now()) { setPhase(s, "All free models are busy, waiting…"); clearTimeout(timer); await sleep(cooling[model] - Date.now(), r, tok); if (tok !== r.token) return null; bump(); }
+      if (auto) autoUsed = model;
+      const body = {model, messages: msgs}; if (temp != null) body.temperature = temp; if (jsonMode) body.response_format = {type: "json_object"}; if (SET.stream) body.stream = true;
       const res = await fetch(apiUrl(), {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + apiKey()}, body: JSON.stringify(body)});
       setPhase(s, "Waiting for model…");
-      if (res.status === 401 || res.status === 403) { const err = new Error("Auth failed (" + res.status + "). " + (byokOn() ? "Check your own API key and base URL in Settings > Provider." : "The API key or Worker origin may be wrong.")); err.fatal = true; throw err; }
       if (!res.ok) {
         const bt = await res.text();
+        // Auto rotation: a busy, gone or consent-gated model is parked and the next one is tried at once.
+        if (auto && [403, 404, 413, 429, 500, 502, 503].indexOf(res.status) >= 0 && bt !== "forbidden" && switched++ < unoIds.length) { cool(model, res.status === 429 ? retrySecs(res) : 600); setPhase(s, "Switching free model…"); continue; }
+        if (res.status === 401 || res.status === 403) { const err = new Error("Auth failed (" + res.status + "). " + (byokOn() ? "Check your own API key and base URL in Settings > Provider." : uno && bt !== "forbidden" ? bt.slice(0, 300) : "The API key or Worker origin may be wrong.")); err.fatal = true; throw err; }
         if (res.status === 400 && /image_input_unsupported/.test(bt) && api.sent) { SET.vision = false; saveSet(); toast("This model can't read images; continuing without them", "warn"); continue; }
         if (res.status === 400 && SET.stream && /stream/i.test(bt)) { SET.stream = false; saveSet(); continue; }
-        if (res.status === 400 && jsonMode && /response_format|json_object|json mode|json_schema/i.test(bt)) { jsonMode = false; if (!usePlanner) { SET.jsonMode = false; saveSet(); } continue; }
+        if (res.status === 400 && jsonMode && /response_format|json_object|json mode|json_schema/i.test(bt)) { jsonMode = false; if (!usePlanner && !uno) { SET.jsonMode = false; saveSet(); } continue; }
         if (res.status === 400 && temp != null && /temperature/i.test(bt)) { tempOff = true; SET.tempMode = "default"; saveSet(); toast("This model ignores temperature; using its default", "warn"); continue; }
         if (usePlanner && res.status !== 429) { usePlanner = false; toast("Planning model unavailable; using the main model", "warn"); continue; }
-        throw new Error("HTTP " + res.status + " " + bt.slice(0, 160));
+        const err = new Error("HTTP " + res.status + " " + bt.slice(0, 160));
+        if (res.status === 429) { err.wait = retrySecs(res) * 1000; if (auto) cool(model, err.wait / 1000); }
+        // a request the server keeps refusing will never succeed, so stop instead of retrying forever
+        else if (res.status >= 400 && res.status < 500 && res.status !== 408 && ++rejected >= 3) err.fatal = true;
+        throw err;
       }
       let content = "", usage = null; const ct = res.headers.get("content-type") || "";
       if (SET.stream && /event-stream/i.test(ct) && res.body && res.body.getReader) {
@@ -1277,9 +1318,10 @@ async function callModel(s, r, tok) {
       return content;
     } catch (e) {
       r.raw = ""; if (tok !== r.token) return null; if (e.fatal) throw e;
+      if (autoUsed && (e.name === "AbortError" || e.message === "Empty response")) cool(autoUsed, 600);
       const why = e.name === "AbortError" ? "no response (timeout)" : (/load failed|failed to fetch|networkerror/i.test(e.message) ? "network error, check baseUrl / proxy / ALLOWED_ORIGIN" : e.message);
-      jr(s, "error", "model call failed: " + why); setPhase(s, "Retrying in " + Math.round(delay / 1000) + "s — " + why);
-      await sleep(delay, r, tok); delay = Math.min(delay * 1.7, 60000);
+      jr(s, "error", "model call failed: " + why); setPhase(s, "Retrying in " + Math.round((e.wait || delay) / 1000) + "s — " + why);
+      await sleep(e.wait || delay, r, tok); delay = Math.min(delay * 1.7, 60000);
     } finally { clearTimeout(timer); }
   }
   return null;
@@ -1807,6 +1849,6 @@ async function init() {
   renderRight(); route(); booted = true;
   DB.order.forEach(id => { const s = DB.items[id]; if (s.running) loop(s, true); });
 }
-if (window.OPENAGENT_TEST) window.__OA = {parseReply, editMessage, runActions, addUi, send, route, DB, saveAgent, saveProject, ACTIONS, buildSystem, buildFocus, cur, setAgent, setProject, newSession, dispatch, rt, SET, PLUGINS, needsApproval, pickTemp, importData, modeChecklists};
+if (window.OPENAGENT_TEST) window.__OA = {callModel, loadUno, parseReply, editMessage, runActions, addUi, send, route, DB, saveAgent, saveProject, ACTIONS, buildSystem, buildFocus, cur, setAgent, setProject, newSession, dispatch, rt, SET, PLUGINS, needsApproval, pickTemp, importData, modeChecklists};
 init();
 })();

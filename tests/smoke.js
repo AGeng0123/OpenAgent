@@ -27,6 +27,14 @@ setTimeout(async () => {
   const sys = T.buildSystem(s).text; ok(sys.includes("ACTIVE AGENT: Pirate Pete") && sys.includes("PROJECT: Treasure") && sys.includes("agent_save"), "system prompt");
   const f = T.buildFocus(s).text; ok(f.includes("AGENT: Pirate Pete") && f.includes("Say arr") && f.includes("STEP") && f.includes("YOUR TURN"), "focus block");
   ok((await T.ACTIONS.agent_get({id: ag.id})).model === "flint-v1.1", "agent model");
+  // UnoRouter auto: a 429 moves to the next free model at once
+  const real = global.fetch, used = [];
+  global.fetch = async (u, o) => { if (/\/models$/.test(String(u))) return {ok: true, json: async () => ({data: [{id: "unorouter/gpt-oss-120b:free"}, {id: "unorouter/qwen3-coder:free"}]})};
+    if (/chat\/completions/.test(String(u))) { used.push(JSON.parse(o.body).model); if (used.length === 1) return {ok: false, status: 429, text: async () => "busy", headers: {get: () => "60"}}; } return real(u, o); };
+  T.SET.model = "unorouter/auto"; T.SET.stream = false; T.newSession({}); const u = T.cur(); u.agentId = "default"; u.projectId = null; u.messages.push({role: "user", content: "hi"});
+  const rt = T.rt(u.id), out = await T.callModel(u, rt, rt.token);
+  ok(out && used.join() === "unorouter/qwen3-coder:free,unorouter/gpt-oss-120b:free", "free model rotation " + used);
+  global.fetch = real; T.SET.model = "m"; T.setAgent && (s.projectId = pj.id); T.newSession({projectId: pj.id});
   s.artifacts.a1 = {id: "a1", title: "A", files: {"i.html": "hi"}, entry: "i.html", version: 1};
   await T.ACTIONS.project_save({id: "a1"}, {s}); ok((await T.ACTIONS.project_read({id: "a1", path: "i.html"}, {s})) === "hi", "project library");
   ok(T.needsApproval("agent_save", {}) && !T.needsApproval("github.me", {}), "approval rules");

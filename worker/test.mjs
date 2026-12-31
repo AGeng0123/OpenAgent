@@ -1,5 +1,5 @@
 import assert from "node:assert";
-import worker, {allowedTarget} from "./worker.js";
+import worker, {allowedTarget, freeModels} from "./worker.js";
 const env = {ALLOWED_ORIGIN: "https://a.test", FREEAI_API_KEY: "secret", PROXY_HOSTS: "api.notion.com"};
 const calls = [];
 globalThis.fetch = async (u, o) => { calls.push([String(u), o]); return new Response("ok"); };
@@ -10,4 +10,19 @@ assert.equal((await worker.fetch(new Request("https://w.test/chat/completions", 
 assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer secret");
 for (const bad of ["http://api.notion.com/", "https://127.0.0.1/", "https://localhost/", "https://evil.com/", "https://api.notion.com.evil.com/"]) assert.equal(allowedTarget(bad, ["api.notion.com"]), null, bad);
 assert.equal((await call("/?u=" + encodeURIComponent("https://evil.com"))).status, 403);
+const post = (model, e) => call("/chat/completions", {method: "POST", body: JSON.stringify({model})}, "https://a.test", e);
+const uno = {...env, UNOROUTER_API_KEY: "uno"};
+assert.equal((await post("unorouter/gpt-oss-120b:free", uno)).status, 200);
+assert.equal(calls.at(-1)[0], "https://api.unorouter.com/v1/chat/completions");
+assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer uno");
+assert.equal(JSON.parse(calls.at(-1)[1].body).model, "gpt-oss-120b:free");
+const before = calls.length;
+for (const paid of ["unorouter/gpt-5", "unorouter/a:free,gpt-5", "unorouter/"]) assert.equal((await post(paid, uno)).status, 400, paid);
+assert.equal((await post("unorouter/x:free", env)).status, 500);
+assert.equal(calls.length, before);
+await post("auto/coding:free", uno);
+assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer secret");
+const rows = [{model_name: "b:free", type: "text", online: true}, {model_name: "paid"}, {model_name: "x-embed:free"}, {model_name: "off:free", online: false}, {model_name: "a:free"}];
+assert.deepEqual(freeModels({data: rows}), ["a:free", "b:free"]);
+assert.deepEqual(freeModels(rows), ["a:free", "b:free"]);
 console.log("worker tests passed");

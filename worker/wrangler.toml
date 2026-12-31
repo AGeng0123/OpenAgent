@@ -1,4 +1,5 @@
-# Matches the deployed Worker "openagent". The FREEAI_API_KEY secret already stored in Cloudflare is kept.
+# Matches the deployed Worker "openagent". Secrets FREEAI_API_KEY and UNOROUTER_API_KEY live in Cloudflare and are kept on deploy.
+# Add the second one with: npx wrangler secret put UNOROUTER_API_KEY
 # Deploy: cd worker && npx wrangler deploy
 name = "openagent"
 main = "worker.js"
