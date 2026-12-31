@@ -44,8 +44,14 @@ Add `plugins/yours.js` and list it in `plugins/index.json`. Use `OpenAgent.rest(
 
 ## v10: coding on real repositories, cited search, backend
 - Say "open owner/name and ...". The agent greps, reads and edits files; the Changes tab shows the diff. "Open pull request" commits to a new branch (never the base branch). Needs a GitHub token in Plugins (fine-grained: Contents and Pull requests, read and write, only the repos you need). It cannot run the repository's code or tests.
-- `search.web` returns numbered sources; answers show [n] citations with source cards.
+- `search.web` searches Wikidata (with Wikipedia summaries) and returns numbered sources. It finds named things, not arbitrary web pages.
 - Commits, pull requests, posts and non-GET requests ask you first (Settings > Ask before changing things).
 - The `js` action now runs in an isolated sandbox: no access to the page, saved tokens or network. "Open in new tab" keeps artifacts sandboxed too.
-- Backend: see `worker/`. Set `baseUrl` in config.js to the Worker URL. For Notion, set the proxy in Settings to `https://YOUR-WORKER/?u={url}`. Test with `node worker/test.mjs`.
+- Backend: see `worker/` (same secret and variable names as the deployed Worker; only needed for chat and the Notion proxy). For Notion, set the proxy in Settings to `https://YOUR-WORKER/?u={url}`. Test with `node worker/test.mjs`.
 - Remaining risk: content the agent reads can try to steer it, and GET requests are not gated, so treat private repositories with care.
+
+## v11: redesign and connectors
+- Modes: Auto, Search, Research, Code, Build. Type `/` for commands, Cmd/Ctrl+K to search threads and commands, Cmd/Ctrl+Shift+O for a new thread.
+- Connectors screen turns each plugin on or off and holds its keys.
+- Added: Wikidata, OpenAlex, Crossref, Open Library, dictionary, places, currency, World Bank, earthquakes, npm, PyPI, crates, OSV security, jsDelivr, Stack Overflow, Hacker News search, DEV, GitHub CI/PRs, calculator and encoding tools, to-dos, Python (Pyodide), GitLab, Linear, Airtable, Telegram.
+- Python downloads Pyodide from jsDelivr and can only reach that CDN.

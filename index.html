@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#faf9f5">
+<meta name="theme-color" content="#f7f8f8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>OpenAgent</title>
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 <div class="app">
@@ -14,28 +14,27 @@
 
   <aside id="left" class="side left">
     <div class="lh">
-      <div class="logo"><span class="mark"><i data-i="spark" data-s="16"></i></span><span class="wordmark">OpenAgent</span></div>
-      <button id="btnLeftClose" class="ib" title="Close sidebar"><i data-i="left"></i></button>
+      <div class="logo"><span class="mark"><i data-i="spark" data-s="15"></i></span><span class="wordmark">OpenAgent</span></div>
+      <button id="btnLeftClose" class="ib" title="Close sidebar" aria-label="Close sidebar"><i data-i="left"></i></button>
     </div>
-    <button id="btnReset" class="newtask"><i data-i="plus" data-s="17"></i><span>New task</span><kbd>⌘K</kbd></button>
+    <button id="btnReset" class="newtask"><i data-i="plus" data-s="17"></i><span>New thread</span><kbd>⌘⇧O</kbd></button>
     <nav class="menu">
-      <button id="btnPlugins"><i data-i="plug"></i><span>Plugins</span></button>
-      <button id="btnExport"><i data-i="download"></i><span>Export session</span></button>
+      <button id="btnPalette"><i data-i="search"></i><span>Search</span><kbd>⌘K</kbd></button>
+      <button id="btnPlugins"><i data-i="plug"></i><span>Connectors</span></button>
+      <button id="btnExport"><i data-i="download"></i><span>Export thread</span></button>
       <button id="btnSettings"><i data-i="sliders"></i><span>Settings</span></button>
     </nav>
-    <div class="lscroll">
-      <div class="sec">Tasks</div><div id="slist"></div>
-    </div>
+    <div class="lscroll"><div id="slist"></div></div>
   </aside>
 
   <section class="center">
     <header class="top">
-      <button id="btnLeft" class="ib" title="Menu"><i data-i="left"></i></button>
-      <div class="crumb"><button id="ttl" class="ttl" title="Rename task">New task</button><span id="status" class="pill" data-s="idle">idle</span></div>
+      <button id="btnLeft" class="ib" title="Menu" aria-label="Open sidebar"><i data-i="left"></i></button>
+      <div class="crumb"><button id="ttl" class="ttl" title="Rename thread">New thread</button><span id="status" class="pill" data-s="idle">Ready</span></div>
       <div class="grow"></div>
       <button id="btnResume" class="btn hidden"><i data-i="play" data-s="13"></i><span>Resume</span></button>
-      <button id="btnTheme" class="ib" title="Toggle theme"><i data-i="moon"></i></button>
-      <button id="btnRight" class="ib" title="Workspace (⌘.)"><i data-i="right"></i><span id="dotR" class="dotbadge hidden"></span></button>
+      <button id="btnTheme" class="ib" title="Toggle theme" aria-label="Toggle theme"><i data-i="moon"></i></button>
+      <button id="btnRight" class="ib" title="Workspace (⌘.)" aria-label="Workspace"><i data-i="right"></i><span id="dotR" class="dotbadge hidden"></span></button>
     </header>
     <button id="strip" class="strip hidden" title="Open plan">
       <span class="scount"></span><span class="sbar"><i></i></span><span class="stxt"></span><i data-i="chev" data-s="15"></i>
@@ -45,35 +44,42 @@
       <div id="scroll" class="scroll"><div class="thread">
         <div id="log"></div>
         <div id="live" class="live hidden"><div class="lrow"><span class="lsp"><i data-i="loader" data-s="15"></i></span><span class="lst">Starting…</span><span class="lel"></span></div><div class="ltx hidden"></div></div>
-        <div id="liveAns" class="answer hidden"><div class="who"><i data-i="spark" data-s="14"></i><span>OpenAgent</span></div><div class="body"></div></div>
+        <div id="liveAns" class="answer hidden"><div class="who"><i data-i="spark" data-s="14"></i><span>Answer</span></div><div class="body"></div></div>
       </div></div>
-      <button id="toBottom" class="tobottom hidden" title="Jump to latest"><i data-i="down" data-s="18"></i></button>
+      <button id="toBottom" class="tobottom hidden" title="Jump to latest" aria-label="Jump to latest"><i data-i="down" data-s="18"></i></button>
       <div class="hero">
-        <div class="hero-mark"><i data-i="spark" data-s="30"></i></div>
-        <h1 id="greet">Hello</h1>
-        <p class="hero-sub">Describe a goal. OpenAgent plans it, works through the steps, and builds things you can open and run.</p>
+        <h1 id="greet">What do you want to know or build?</h1>
       </div>
       <div class="dock">
         <div id="composer" class="composer">
+          <div id="slash" class="menu-pop hidden" role="listbox"></div>
           <div id="tray" class="tray hidden"></div>
-          <textarea id="input" rows="1" placeholder="What should I work on?" enterkeyhint="send" autocapitalize="sentences"></textarea>
+          <textarea id="input" rows="1" placeholder="Ask anything. Type / for commands" enterkeyhint="send" autocapitalize="sentences" aria-label="Message"></textarea>
           <div class="crow">
-            <div class="cl">
-              <button id="btnAttach" class="ib sm" title="Attach files or images"><i data-i="clip" data-s="19"></i></button>
-              <button id="modelchip" class="chipbtn" title="Change model"><i data-i="brain" data-s="15"></i><span id="modelname">model</span></button>
+            <div id="modes" class="modes" role="radiogroup" aria-label="Mode">
+              <button data-mode="auto" role="radio" title="Let the agent decide"><i data-i="spark" data-s="14"></i><span>Auto</span></button>
+              <button data-mode="search" role="radio" title="Quick answer with sources"><i data-i="globe" data-s="14"></i><span>Search</span></button>
+              <button data-mode="research" role="radio" title="Several searches, then a report"><i data-i="doc" data-s="14"></i><span>Research</span></button>
+              <button data-mode="code" role="radio" title="Work on a repository"><i data-i="code" data-s="14"></i><span>Code</span></button>
+              <button data-mode="build" role="radio" title="Make an app or document"><i data-i="box" data-s="14"></i><span>Build</span></button>
             </div>
-            <button id="btnSend" class="send idle" title="Send"><i data-i="up" data-s="18"></i></button>
+            <div class="cr">
+              <button id="modelchip" class="chipbtn" title="Choose model"><span id="modelname">model</span><i data-i="chev" data-s="13"></i></button>
+              <button id="btnAttach" class="ib sm" title="Attach files or images" aria-label="Attach"><i data-i="clip" data-s="18"></i></button>
+              <button id="btnMic" class="ib sm hidden" title="Dictate" aria-label="Dictate"><i data-i="mic" data-s="18"></i></button>
+              <button id="btnSend" class="send idle" title="Send" aria-label="Send"><i data-i="up" data-s="18"></i></button>
+            </div>
           </div>
+          <div id="models" class="menu-pop right-pop hidden" role="listbox"></div>
           <input id="file" type="file" multiple class="hidden">
         </div>
         <div id="suggest" class="suggest">
-          <button class="sg"><i data-i="git" data-s="15"></i><span>Work on a GitHub repo</span></button>
-          <button class="sg"><i data-i="globe" data-s="15"></i><span>Build a small web app</span></button>
-          <button class="sg"><i data-i="news" data-s="15"></i><span>Summarize Hacker News</span></button>
-          <button class="sg"><i data-i="sun" data-s="15"></i><span>Weather report</span></button>
-          <button class="sg"><i data-i="clip" data-s="15"></i><span>Analyze a file I attach</span></button>
+          <button class="sg" data-mode="code" data-fill="Open the GitHub repo owner/name and "><i data-i="git" data-s="16"></i><span><b>Fix something in a repo</b><small>Read, edit, open a pull request</small></span></button>
+          <button class="sg" data-mode="research" data-fill="Research "><i data-i="doc" data-s="16"></i><span><b>Research a topic</b><small>Cited report from several sources</small></span></button>
+          <button class="sg" data-mode="build" data-send="Build a polished pomodoro timer as a multi-file app I can run in the preview."><i data-i="box" data-s="16"></i><span><b>Build an app</b><small>Run it in the preview</small></span></button>
+          <button class="sg" data-mode="auto" data-attach="1"><i data-i="clip" data-s="16"></i><span><b>Analyze a file</b><small>Attach text or images</small></span></button>
         </div>
-        <div class="disclaimer">OpenAgent can make mistakes. Review important results.</div>
+        <div class="disclaimer">OpenAgent can make mistakes. Check important results.</div>
       </div>
     </main>
   </section>
@@ -84,8 +90,8 @@
     <div class="rh">
       <div class="rtitle">Workspace</div>
       <div class="grow"></div>
-      <button id="btnWide" class="ib" title="Expand panel"><i data-i="expand" data-s="17"></i></button>
-      <button id="btnRightClose" class="ib" title="Close"><i data-i="x"></i></button>
+      <button id="btnWide" class="ib" title="Expand panel" aria-label="Expand panel"><i data-i="expand" data-s="17"></i></button>
+      <button id="btnRightClose" class="ib" title="Close" aria-label="Close workspace"><i data-i="x"></i></button>
     </div>
     <div id="tabs" class="tabs">
       <button data-tab="plan" class="on"><i data-i="list" data-s="16"></i><span>Plan</span><b id="bd-plan"></b></button>
@@ -104,10 +110,10 @@
   </aside>
   <div id="toasts" class="toasts"></div>
 </div>
-<script src="config.js?v=10"></script>
-<script src="icons.js?v=10"></script>
-<script src="artifacts.js?v=10"></script>
-<script src="repo.js?v=10"></script>
-<script src="app.js?v=10"></script>
+<script src="config.js?v=11"></script>
+<script src="icons.js?v=11"></script>
+<script src="artifacts.js?v=11"></script>
+<script src="repo.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>

@@ -138,7 +138,7 @@ window.OARepo = (() => {
     const t = await tree(R);
     const sent = Object.assign({}, R.changes);
     const entries = paths.map(p => {
-      const mode = t.files[p] ? t.files[p].mode : "100644";
+      const mode = (R.modes || {})[p] || (t.files[p] ? t.files[p].mode : "100644");
       return sent[p] == null ? {path: p, mode, type: "blob", sha: null} : {path: p, mode, type: "blob", content: sent[p]};
     });
     const nt = await gh(root + "/git/trees", {method: "POST", body: {base_tree: t.treeSha, tree: entries}});
@@ -176,6 +176,24 @@ window.OARepo = (() => {
           }));
           return {matches: hits.sort(), files_searched: i - failed, files_not_searched: all.length - i + failed, error: lastError || undefined};
         }),
+        outline: act("List functions, classes and headings in a file with line numbers", {path: ""}, async (s, a) => {
+          const R = need(s), p = clean(a.path), re = /^\s*(export\s+)?(default\s+)?(async\s+)?(function\*?|class|interface|type|enum|def|fn|func|struct|impl|trait)\s+\w+|^\s*(export\s+)?(const|let|var)\s+\w+\s*=\s*(async\s*)?(\([^)]*\)|\w+)\s*=>|^#{1,4}\s/;
+          const out = []; (await content(R, p)).split("\n").forEach((l, n) => { if (out.length < 150 && re.test(l)) out.push((n + 1) + "\t" + l.trim().slice(0, 100)); });
+          return out.join("\n") || "No definitions recognised; use repo.read.";
+        }),
+        multi_edit: act("Apply several exact, unique replacements to one file, all or nothing", {path: "", edits: [{find: "", replace: ""}]}, async (s, a) => {
+          const R = need(s), p = clean(a.path); let text = await content(R, p);
+          if (!Array.isArray(a.edits) || !a.edits.length) throw new Error("edits must be a list of {find, replace}");
+          a.edits.forEach((e, i) => {
+            let find = String(e.find || ""), rep = String(e.replace == null ? "" : e.replace);
+            if (text.indexOf(find) < 0 && text.indexOf("\r\n") >= 0) { find = find.replace(/\r?\n/g, "\r\n"); rep = rep.replace(/\r?\n/g, "\r\n"); }
+            const n = find ? text.split(find).length - 1 : 0;
+            if (n !== 1) throw new Error("edit " + (i + 1) + " matches " + n + " places; nothing was changed");
+            text = text.split(find).join(rep);
+          });
+          await change(R, p, text); return {path: p, edits: a.edits.length, changed: changed(s)};
+        }),
+        move: act("Rename or move a file", {from: "", to: ""}, async (s, a) => { const R = need(s), from = clean(a.from), to = clean(a.to), text = await content(R, from); let exists = true; try { await content(R, to); } catch (e) { exists = false; } if (exists) throw new Error(to + " already exists"); const f = (await tree(R)).files[from], mode = (R.modes || {})[from] || (f && f.mode); await change(R, to, text); await change(R, from, null); if (mode) { R.modes = R.modes || {}; R.modes[to] = mode; } return {changed: changed(s)}; }),
         read: act("Read a file with line numbers", {path: "", start: 1, lines: 200}, async (s, a) => {
           const R = need(s), p = clean(a.path), all = (await content(R, p)).split("\n"), start = Math.max(1, +a.start || 1), want = Math.max(1, +a.lines || 200);
           let out = "", n = start;
@@ -210,15 +228,31 @@ window.OARepo = (() => {
     if (!x) { x = {n: s.sources.length + 1, url, title: String(title || url).slice(0, 160)}; s.sources.push(x); }
     return x.n;
   }
-  function registerSearch(baseUrl, save) {
+  const WD = "https://www.wikidata.org/w/api.php?format=json&origin=*&";
+  async function getJson(url) { const r = await fetch(url); if (!r.ok) throw new Error("HTTP " + r.status + " from " + new URL(url).host); return r.json(); }
+  // Wikidata is a database of things (people, places, works, software...), not an index of web pages.
+  async function wikidataSearch(query, count) {
+    let ids = ((await getJson(WD + "action=wbsearchentities&language=en&uselang=en&type=item&limit=" + count + "&search=" + encodeURIComponent(query))).search || []).map(x => x.id);
+    if (!ids.length) ids = (((await getJson(WD + "action=query&list=search&srlimit=" + count + "&srsearch=" + encodeURIComponent(query))).query || {}).search || []).map(x => x.title).filter(x => /^Q\d+$/.test(x));
+    if (!ids.length) return [];
+    const ent = (await getJson(WD + "action=wbgetentities&languages=en&props=labels|descriptions|sitelinks/urls&sitefilter=enwiki&ids=" + ids.join("|"))).entities || {};
+    return Promise.all(ids.filter(id => ent[id]).map(async id => {
+      const e = ent[id], wiki = e.sitelinks && e.sitelinks.enwiki;
+      const item = {id, title: (e.labels && e.labels.en && e.labels.en.value) || id, description: (e.descriptions && e.descriptions.en && e.descriptions.en.value) || "", url: "https://www.wikidata.org/wiki/" + id};
+      if (wiki) {
+        try { const w = await getJson("https://en.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(wiki.title.replace(/ /g, "_"))); item.summary = String(w.extract || "").slice(0, 700); item.url = wiki.url; item.image = w.thumbnail && w.thumbnail.source; } catch (x) {}
+      }
+      return item;
+    }));
+  }
+  function registerSearch(save) {
     OpenAgent.register({
-      id: "search", description: "Search the web; every result gets a citation number",
-      actions: {web: {description: "Web search", args: {query: "", count: 6}, allowed: ["query", "count"], async run(a, ctx) {
-        const r = await fetch(baseUrl.replace(/\/$/, "") + "/search?q=" + encodeURIComponent(a.query || "") + "&n=" + Math.min(+a.count || 6, 10));
-        const j = await r.json().catch(() => null);
-        if (!r.ok || !j || !Array.isArray(j.results)) throw new Error("Web search unavailable (" + r.status + "): " + ((j && j.error) || "the backend has no /search route. Deploy worker/ from the repo.") + " Use wikipedia.search or fetch_text instead, and tell the user.");
-        const results = j.results.map(x => ({cite: addSource(ctx.session, x.url, x.title), title: x.title, url: x.url, snippet: String(x.snippet || "").slice(0, 400)})).filter(x => x.cite);
-        save(ctx.session); return {results, note: "Cite as [n] after each claim that uses a result."};
+      id: "search", description: "Search Wikidata (facts about named things) with Wikipedia summaries; results get citation numbers",
+      actions: {web: {description: "Search by NAME of a person, place, work, product or concept (not a full question)", args: {query: "", count: 5}, allowed: ["query", "count"], async run(a, ctx) {
+        const found = await wikidataSearch(String(a.query || ""), Math.min(+a.count || 5, 8));
+        const results = found.map(x => ({cite: addSource(ctx.session, x.url, x.title), id: x.id, title: x.title, description: x.description, summary: x.summary, url: x.url}));
+        save(ctx.session);
+        return results.length ? {results, note: "Cite as [n]. For exact facts (dates, numbers, relations) use wikidata.facts with the id."} : {results, note: "Nothing found. Search for the name of a specific thing, or use another plugin."};
       }}}
     });
   }
@@ -256,5 +290,5 @@ window.OARepo = (() => {
     return out + esc(code.slice(last));
   }
 
-  return {registerRepo, registerSearch, addSource, runJs, highlight, diffLines, hunks, counts, changed, commit, diffText};
+  return {registerRepo, registerSearch, wikidataSearch, addSource, runJs, highlight, diffLines, hunks, counts, changed, commit, diffText};
 })();

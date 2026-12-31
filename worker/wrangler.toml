@@ -1,18 +1,15 @@
-# Deploy: cd worker && npx wrangler secret put UPSTREAM_API_KEY && npx wrangler deploy
-# Check this against your current Worker first: deploying with the same name replaces it.
+# Matches the deployed Worker "openagent". The FREEAI_API_KEY secret already stored in Cloudflare is kept.
+# Deploy: cd worker && npx wrangler deploy
 name = "openagent"
 main = "worker.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-12-30"
 
 [vars]
-ALLOWED_ORIGINS = "https://ageng0123.github.io"
-UPSTREAM_BASE_URL = "https://www.freeai.com/api/v1"
-ALLOWED_MODELS = "auto/coding:free,auto/reasoning:free"
+ALLOWED_ORIGIN = "https://ageng0123.github.io"
 PROXY_HOSTS = "api.notion.com"
-# Optional search keys: npx wrangler secret put TAVILY_API_KEY   (or BRAVE_API_KEY)
 
-# Rate limit per IP. The Origin check alone does not stop scripts that fake it.
+# Per-IP rate limit: the Origin check alone does not stop scripts that fake it.
 [[ratelimits]]
 name = "RATE"
 namespace_id = "1001"
-simple = { limit = 60, period = 60 }
+simple = { limit = 120, period = 60 }
