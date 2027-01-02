@@ -31,6 +31,7 @@ Before enabling sharing, read the providers' terms. OpenRouter's forbid resellin
 
 ## Seeing and using pages
 - **Languages:** HTML, Markdown, SVG, JavaScript, React (`.jsx`/`.tsx`), TypeScript, Python and Mermaid diagrams. The React, TypeScript, Mermaid and Python runtimes load from jsDelivr when first used.
+- **Web access:** signed-in users can have the agent search the web and open any public page; artifacts can read the web with `webFetch(url)`. Search needs a Tavily key (`TAVILY_API_KEY`) in the Worker.
 - **Versions:** changes to an artifact are saved as the next version (one per request). Older versions can be viewed and restored.
 - **Agent:** `artifact_look` opens an html, svg or markdown artifact in a hidden browser frame and returns a screenshot (attached as an image for vision models), the visible text and a numbered list of clickable or typeable elements. `artifact_interact` runs steps (click, type, key, scroll, hover, select, eval, wait) in one live page, then returns the same view. Screenshots are shown in the thread.
 - **You:** the preview toolbar has a target button (click an element and its selector and position go into your message, with a screenshot) and a camera button (attach a screenshot; Shift-click saves it). Preview sizes cycle through fit, phone and tablet.

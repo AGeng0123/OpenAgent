@@ -3,8 +3,10 @@
 //                            "openrouter/..." and "unorouter/..." model ids are routed by pool.js.
 //   GET  */catalog           OpenRouter and UnoRouter models, with how many keys can serve them
 //   */shares                 add, list, pause and remove shared keys (see pool.js)
+//   GET  */read, */search     web pages and search for signed-in users (see web.js)
 //   ANY  /?u=https://...     optional CORS proxy for plugins (Notion), only to hosts in PROXY_HOSTS
 import {catalog, shares, chat} from "./pool.js";
+import {web} from "./web.js";
 
 const UPSTREAM = "https://www.freeai.com/api/v1/chat/completions";
 const MAX_BODY = 8 * 1024 * 1024;
@@ -23,7 +25,7 @@ export default {
     const allowed = env.ALLOWED_ORIGIN, origin = req.headers.get("Origin");
     // fails closed: without ALLOWED_ORIGIN nobody gets to use the key
     if (!allowed) return new Response("set ALLOWED_ORIGIN", {status: 500});
-    const cors = {"Access-Control-Allow-Origin": allowed, "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": FORWARD.join(", "), "Access-Control-Expose-Headers": "Retry-After", "Vary": "Origin"};
+    const cors = {"Access-Control-Allow-Origin": allowed, "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS", "Access-Control-Allow-Headers": FORWARD.join(", "), "Access-Control-Expose-Headers": "Retry-After, X-Status, X-Content-Type, X-Final-URL, X-Truncated", "Vary": "Origin"};
     if (req.method === "OPTIONS") return new Response(null, {status: 204, headers: cors});
     if (allowed !== "*" && origin !== allowed) return new Response("forbidden", {status: 403, headers: cors});
     const url = new URL(req.url);
@@ -36,6 +38,7 @@ export default {
     const proxied = url.searchParams.has("u"), share = url.pathname.match(/\/shares(?:\/([\w-]+))?$/);
     if (!proxied && req.method === "GET" && url.pathname.endsWith("/catalog")) return reply(await catalog(env, req));
     if (!proxied && share) return reply(await shares(req, env, share[1]));
+    if (!proxied && /\/(read|search)$/.test(url.pathname)) return web(req, env, cors);
 
     if (req.method === "POST" && url.pathname.endsWith("/chat/completions")) {
       const text = await req.text();
