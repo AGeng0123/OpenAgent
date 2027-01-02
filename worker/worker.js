@@ -1,14 +1,14 @@
 // OpenAgent backend. Same names as the deployed Worker (ALLOWED_ORIGIN, FREEAI_API_KEY), so it can replace it.
 //   POST */chat/completions  forwards to FreeAI with the secret key (streams through).
-//                            A model id "unorouter/<id>:free" goes to UnoRouter with UNOROUTER_API_KEY instead.
-//   GET  */models            UnoRouter's free chat models (public catalog, cached 10 minutes)
+//                            "openrouter/..." and "unorouter/..." model ids are routed by pool.js.
+//   GET  */catalog           OpenRouter and UnoRouter models, with how many keys can serve them
+//   */shares                 add, list, pause and remove shared keys (see pool.js)
 //   ANY  /?u=https://...     optional CORS proxy for plugins (Notion), only to hosts in PROXY_HOSTS
+import {catalog, shares, chat} from "./pool.js";
+
 const UPSTREAM = "https://www.freeai.com/api/v1/chat/completions";
-const UNO = "https://api.unorouter.com/v1/chat/completions";
-const UNO_CATALOG = "https://api.unorouter.com/api/pricing/catalog";
 const MAX_BODY = 8 * 1024 * 1024;
-const NOT_CHAT = /embed|image|audio|video|tts|speech|whisper|transcri|rerank|moderation|guard/i;
-const FORWARD = ["content-type", "accept", "authorization", "notion-version"];
+const FORWARD = ["content-type", "accept", "authorization", "notion-version", "x-oa-owner"];
 const PRIVATE = /^(localhost|.*\.localhost|.*\.local|.*\.internal|\d+\.\d+\.\d+\.\d+|\[.*\])$/i;
 
 export function allowedTarget(raw, hosts) {
@@ -17,13 +17,6 @@ export function allowedTarget(raw, hosts) {
   if (u.protocol !== "https:" || u.username || u.password || PRIVATE.test(h)) return null;
   return hosts.includes(h) ? u : null;
 }
-
-// The catalog arrives as a bare object; accept a list at the top level or under any key.
-export function freeModels(catalog) {
-  const list = Array.isArray(catalog) ? catalog : Object.values(catalog || {}).find(v => Array.isArray(v) && v.some(m => m && m.model_name)) || [];
-  return [...new Set(list.filter(m => m && /:free$/.test(m.model_name) && m.online !== false && m.is_free !== false && !NOT_CHAT.test(m.type + " " + m.model_name)).map(m => m.model_name))].sort();
-}
-let cache = {at: 0, ids: []};
 
 export default {
   async fetch(req, env) {
@@ -40,33 +33,22 @@ export default {
     if (+req.headers.get("content-length") > MAX_BODY) return new Response("request too large", {status: 413, headers: cors});
     const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {...cors, "Content-Type": "application/json"}});
 
-    if (req.method === "GET" && url.pathname.endsWith("/models") && !url.searchParams.has("u")) {
-      if (Date.now() - cache.at > 600000) {
-        try { const r = await fetch(UNO_CATALOG); if (r.ok) { const ids = freeModels(await r.json()); if (ids.length) cache = {at: Date.now(), ids}; } } catch (e) {}
-      }
-      return json({data: cache.ids.map(id => ({id: "unorouter/" + id}))});
-    }
+    const proxied = url.searchParams.has("u"), share = url.pathname.match(/\/shares(?:\/([\w-]+))?$/);
+    if (!proxied && req.method === "GET" && url.pathname.endsWith("/catalog")) return reply(await catalog(env));
+    if (!proxied && share) return reply(await shares(req, env, share[1]));
 
     if (req.method === "POST" && url.pathname.endsWith("/chat/completions")) {
       const text = await req.text();
       if (text.length > MAX_BODY) return json({error: "request too large"}, 413);
       let body; try { body = JSON.parse(text); } catch (e) { return json({error: "invalid JSON body"}, 400); }
-      let target = UPSTREAM, key = env.FREEAI_API_KEY, out = text;
-      const model = String((body && body.model) || "");
-      if (model.startsWith("unorouter/")) {
-        const id = model.slice(10);
-        // free models only: this endpoint is public, so it must never be able to spend the account balance
-        if (!/^[^,\s]+:free$/.test(id)) return json({error: "only UnoRouter :free models are allowed"}, 400);
-        if (!env.UNOROUTER_API_KEY) return json({error: "set the UNOROUTER_API_KEY secret on the Worker"}, 500);
-        target = UNO; key = env.UNOROUTER_API_KEY; out = JSON.stringify({...body, model: id});
-      }
-      return reply(await fetch(target, {method: "POST", headers: {"Content-Type": "application/json", "Authorization": "Bearer " + key}, body: out}));
+      if (/^(openrouter|unorouter)\//.test(String(body && body.model))) return reply(await chat(body, req, env));
+      return reply(await fetch(UPSTREAM, {method: "POST", headers: {"Content-Type": "application/json", "Authorization": "Bearer " + env.FREEAI_API_KEY}, body: text}));
     }
 
     if (url.searchParams.has("u")) {
       const target = allowedTarget(url.searchParams.get("u"), String(env.PROXY_HOSTS || "").split(",").map(x => x.trim()).filter(Boolean));
       if (!target) return new Response("proxy target not allowed", {status: 403, headers: cors});
-      const headers = {}; FORWARD.forEach(k => { const v = req.headers.get(k); if (v) headers[k] = v; });
+      const headers = {}; FORWARD.filter(k => k !== "x-oa-owner").forEach(k => { const v = req.headers.get(k); if (v) headers[k] = v; });
       const up = await fetch(target.toString(), {method: req.method, headers, redirect: "manual", body: /^(GET|HEAD)$/.test(req.method) ? undefined : req.body});
       if (up.status >= 300 && up.status < 400) return new Response("redirects are not followed", {status: 502, headers: cors});
       return reply(up);

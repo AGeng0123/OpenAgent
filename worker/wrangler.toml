@@ -14,3 +14,15 @@ PROXY_HOSTS = "api.notion.com"
 name = "RATE"
 namespace_id = "1001"
 simple = { limit = 120, period = 60 }
+
+# Shared keys (optional). Sharing stays off until both DB and the KEY_SECRET secret exist.
+#   npx wrangler d1 create openagent     then uncomment and paste the id
+#   openssl rand -hex 32 | npx wrangler secret put KEY_SECRET
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "openagent"
+# database_id = ""
+
+# Content filter for shared keys (Llama Guard). Without it, filtered keys refuse requests.
+[ai]
+binding = "AI"
