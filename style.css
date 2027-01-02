@@ -603,3 +603,7 @@ button{transition:background .15s,color .15s,transform .08s}button:active:not(:d
 @media (max-width:560px){.clist .crow2{flex-wrap:wrap}.clist .crow2 .ctx{flex:1 1 55%}.clist .crow2 .cst.off{display:none}.seg{display:flex}.seg button{flex:1;justify-content:center}}
 @media (hover:none){kbd{display:none}}
 body.paged #btnRight{display:none}
+.avh select{height:28px;border-radius:8px;font-size:12.5px;max-width:130px}
+.avh select{padding:0 22px 0 8px;flex:none;width:auto}
+.avh .t{flex:1}
+@media (max-width:820px){.right,body.wide .right{width:100vw;border-left:0}.avt{flex-wrap:wrap;row-gap:6px}}
