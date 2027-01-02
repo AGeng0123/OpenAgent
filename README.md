@@ -9,13 +9,16 @@ A static web app (GitHub Pages) that turns a chat-completions API into a long-ru
 
 Run the smoke test (no browser needed): `node tests/smoke.js`. Browser test of the preview bridge (needs Playwright): `python tests/e2e_preview.py`. It drives the real app code with a fake model: prose replies, multi-step plans, JSON repair, parallel reads, repeated-call blocking, edit-and-resend, agents, projects and permissions.
 
-## UnoRouter free models
-The model picker lists UnoRouter's `:free` models next to the built-in ones. The Worker holds the key and refuses any paid model.
+## Models and keys
+The model picker has three columns: category (Suggested, Your models, Free unlimited, Limited, Paid), family, and model with its limit or price.
 
-1. `cd worker && npx wrangler secret put UNOROUTER_API_KEY`
-2. `npx wrangler deploy`
+- **Your keys** (Settings > Keys): add several, from different providers. They stay in your browser.
+- **Site keys** (Worker secrets `UNOROUTER_API_KEY`, `OPENROUTER_API_KEY`, optional): serve free models only.
+- **Shared keys** ("Support OpenAgent"): off until the Worker has a D1 database bound as `DB` and a `KEY_SECRET` secret (see `worker/wrangler.toml`). Keys are encrypted at rest. Sharers choose free-only, priority, content filter, daily and per-minute limits, hours and expiry.
 
-Each free model allows about one request a minute. "auto-rotate free" (`unorouter/auto`) switches to another model when one is busy; a single chosen model waits its turn. Some providers keep or train on prompts, and UnoRouter asks for your consent before using them.
+**Accounts** use Supabase Auth. Sharing a key, and using other people's, needs sign-in; each account gets `USER_DAILY` (default 100) supporter-key requests a day. Supabase's built-in email only reaches your own team, so either turn **Confirm email** off (Authentication > Sign In / Providers) or set up custom SMTP.
+
+Before enabling sharing, read the providers' terms. OpenRouter's forbid reselling or transferring access.
 
 ## Using it
 - **Modes**: tick any of Search, Research, Code, Build (none = Auto). Each active mode loads `skills/mode-*.md` into the instructions and its checklist is re-shown every turn; the agent must review the checklists once before it may finish.
@@ -23,7 +26,7 @@ Each free model allows about one request a minute. "auto-rotate free" (`unoroute
 - **Projects** (`#/projects`): shared instructions, a default agent, threads, agents and an artifact library (`project_files`, `project_read`, `project_load`, `project_save`).
 - **Agents** (`#/agents`): persistent custom agents with name, description, optional model, tone of voice, `agent.md`, `skill.md`, `turn.md`. Start from a template, write one by hand, or ask OpenAgent (`agent_save`, `agent_get`, `agent_list`, `agent_delete`, `agent_use`; changes ask for approval). Switch a thread's agent with the chip in the top bar. Export and import as JSON.
 - **Connectors** (`#/connectors`): details for each connector, credentials, and a switch per action plus "Ask first" for write actions (`plugins/details.json`).
-- **Settings** (`#/settings/...`): model, temperature (default / fixed / dynamic), BYOK provider, agent behaviour, network, data backup and restore, appearance.
+- **Settings** (`#/settings/...`): model, temperature (default / fixed / dynamic), keys, agent behaviour, network, data backup and restore, appearance.
 - **Workspace** (right panel): Plan, Artifacts, Changes, Notes, Context.
 
 ## Seeing and using pages

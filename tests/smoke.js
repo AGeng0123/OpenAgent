@@ -17,7 +17,7 @@ const fileFetch = async u => { const f = String(u).split("?")[0]; if (fs.existsS
 global.setReplies = a => { MODEL_REPLIES = a.slice(); };
 global.OPENAGENT_CONFIG = {apiKey: "x", baseUrl: "https://x", model: "m", proxy: ""}; global.confirm = () => true; global.prompt = () => "X"; global.URL.createObjectURL = () => ""; global.Image = function () {};
 process.on("unhandledRejection", e => { console.error("UNHANDLED", e && e.stack || e); process.exit(1); });
-for (const f of ["config.js", "icons.js", "artifacts.js", "repo.js", "app.js"]) (0, eval)(fs.readFileSync(f, "utf8"));
+for (const f of ["config.js", "icons.js", "artifacts.js", "repo.js", "models.js", "app.js"]) (0, eval)(fs.readFileSync(f, "utf8"));
 setTimeout(async () => {
   const T = window.__OA; let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
   const ag = T.saveAgent({name: "Pirate Pete", description: "pirate", tone: "Arr", agentMd: "# Role\nPirate", skillMd: "## Checklist\n- x", turnMd: "Say arr", model: "flint-v1.1"});
@@ -29,11 +29,19 @@ setTimeout(async () => {
   ok((await T.ACTIONS.agent_get({id: ag.id})).model === "flint-v1.1", "agent model");
   // UnoRouter auto: a 429 moves to the next free model at once
   const real = global.fetch, used = [];
-  global.fetch = async (u, o) => { if (/\/models$/.test(String(u))) return {ok: true, json: async () => ({data: [{id: "unorouter/gpt-oss-120b:free"}, {id: "unorouter/qwen3-coder:free"}]})};
+  global.fetch = async (u, o) => { if (/\/catalog$/.test(String(u))) return {ok: true, json: async () => ({models: ["unorouter/gpt-oss-120b:free", "unorouter/qwen3-coder:free"].map(id => ({id, provider: "unorouter", free: true})), keys: {unorouter: 1}, paid: {}})};
     if (/chat\/completions/.test(String(u))) { used.push(JSON.parse(o.body).model); if (used.length === 1) return {ok: false, status: 429, text: async () => "busy", headers: {get: () => "60"}}; } return real(u, o); };
   T.SET.model = "unorouter/auto"; T.SET.stream = false; T.newSession({}); const u = T.cur(); u.agentId = "default"; u.projectId = null; u.messages.push({role: "user", content: "hi"});
   const rt = T.rt(u.id), out = await T.callModel(u, rt, rt.token);
   ok(out && used.join() === "unorouter/qwen3-coder:free,unorouter/gpt-oss-120b:free", "free model rotation " + used);
+  ls["openagent.keys"] = JSON.stringify([{id: "k9", provider: "openrouter", label: "Mine", base: "https://openrouter.ai/api/v1/", key: "sk-x"}]);
+  const to = T.M.route("key:k9/anthropic/claude"); ok(to.own && to.model === "anthropic/claude" && to.url === "https://openrouter.ai/api/v1/chat/completions" && to.key === "sk-x", "own key route");
+  ok(!T.M.route("auto/free").own && T.M.family("anthropic/claude") === "Claude", "built-in route and family");
+  ok(T.M.rows().some(r => r.tab === "limited" && r.id === "unorouter/qwen3-coder:free"), "limited tab");
+  ls["openagent.session"] = JSON.stringify({access: "tok", refresh: "r", until: Date.now() + 9e6, email: "a@b.c"});
+  ok(T.M.route("auto/free").headers["X-OA-Auth"] === "tok" && !T.M.route("key:k9/x").headers["X-OA-Auth"], "login token goes only to our server");
+  delete ls["openagent.session"];
+  let gone = false; try { T.M.route("key:nope/x"); } catch (e) { gone = e.fatal; } ok(gone, "removed key is fatal"); delete ls["openagent.keys"];
   global.fetch = real; T.SET.model = "m"; T.setAgent && (s.projectId = pj.id); T.newSession({projectId: pj.id});
   s.artifacts.a1 = {id: "a1", title: "A", files: {"i.html": "hi"}, entry: "i.html", version: 1};
   await T.ACTIONS.project_save({id: "a1"}, {s}); ok((await T.ACTIONS.project_read({id: "a1", path: "i.html"}, {s})) === "hi", "project library");
