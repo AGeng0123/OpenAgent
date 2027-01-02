@@ -67,6 +67,6 @@ export async function web(req, env, cors) {
     const type = res.headers.get("content-type") || "text/plain";
     if (!TEXT.test(type)) return fail(415, "Not a text page (" + type.split(";")[0] + ")");
     const {bytes, cut} = await capped(res);
-    return new Response(bytes, {headers: {...cors, "Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff", "X-Status": String(res.status), "X-Content-Type": type, "X-Final-URL": encodeURI(decodeURI(target.toString())), "X-Truncated": cut ? "1" : "0", "Cache-Control": "no-store"}});
+    return new Response(bytes, {headers: {...cors, "Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff", "X-Status": String(res.status), "X-Content-Type": type, "X-Final-URL": target.toString(), "X-Truncated": cut ? "1" : "0", "Cache-Control": "no-store"}});
   } catch (e) { return fail(502, e.name === "TimeoutError" ? "The page took too long to answer" : "Couldn't reach that address"); }
 }
