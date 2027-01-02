@@ -85,11 +85,11 @@ const isBusy = (s, a) => s.running && a.lastRun === s.runId;
 const SKILLS = {index: [], text: {}, turn: "", modes: {}};
 const DEFAULT_TURN = "Before you reply: (1) read STEP and NOW and do that step. (2) If a new user message is listed, handle it and keep the current work going. (3) Check the last action results honestly; failures are failures. (4) Verify a step before marking it done with plan_update; add notes. (5) Update summary_set at milestones and remind_set for your future self. (6) Use plugin_help for plugin actions and memory_raw for details you no longer see. (7) Never claim work that no result confirms.";
 async function loadSkills() {
-  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=19"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
-  try { SKILLS.turn = await (await fetch("skills/turn.md?v=19")).text(); } catch (e) {}
+  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=20"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
+  try { SKILLS.turn = await (await fetch("skills/turn.md?v=20")).text(); } catch (e) {}
   try {
-    SKILLS.index = await (await fetch("skills/index.json?v=19")).json();
-    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=19")).text(); } catch (e) {} }));
+    SKILLS.index = await (await fetch("skills/index.json?v=20")).json();
+    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=20")).text(); } catch (e) {} }));
   } catch (e) { console.warn("skills", e); }
 }
 function skillParts(text) {
@@ -510,32 +510,41 @@ function renderPlan(s) {
 function renderArtifacts(s) {
   const p = $("pane-art"), arts = Object.keys(s.artifacts).map(k => s.artifacts[k]).sort((a, b) => b.updated - a.updated);
   if (UI.art && s.artifacts[UI.art]) { renderArtDetail(s, s.artifacts[UI.art]); return; }
-  UI.art = null; const key = "list:" + s.id + ":" + arts.map(a => a.id + a.version).join(",");
+  UI.art = null; const key = "list:" + s.id + ":" + arts.map(a => a.id + a.version + "." + a.updated).join(",");
   if (UI.rendered === key) { updateBusyIn(p, s); return; }
   UI.rendered = key; p.classList.remove("flush");
   if (!arts.length) { p.innerHTML = emptyState("box", "No artifacts yet", "Pages, apps, code and documents the agent builds appear here as cards. Open one to preview, run and download it."); return; }
   p.innerHTML = '<div class="agrid"></div>'; arts.forEach(a => p.firstChild.appendChild(artCard(s, a, true)));
 }
 const pagesOf = a => Object.keys(a.files).filter(n => /\.html?$/i.test(n));
-const artView = a => Object.assign({}, a, {entry: UI.entry && a.files[UI.entry] != null ? UI.entry : a.entry});
+function artView(a) {
+  const old = UI.ver && (a.history || []).find(x => x.version === UI.ver), base = old ? Object.assign({}, a, {files: old.files, entry: old.entry}) : Object.assign({}, a);
+  if (UI.entry && base.files[UI.entry] != null) base.entry = UI.entry;
+  return base;
+}
+function restoreVersion(s, a) {
+  const old = (a.history || []).find(x => x.version === UI.ver); if (!old) return;
+  a.lastRun = null; startVersion(s, a); a.files = Object.assign({}, old.files); a.entry = old.entry; a.lastRun = null; UI.ver = null; UI.rendered = ""; touchArt(s, a); a.lastRun = null; saveAll(); paint(); toast("Restored as v" + a.version);
+}
 function renderArtDetail(s, a) {
-  if (UI.entryFor !== a.id) { UI.entryFor = a.id; UI.entry = null; }
-  const p = $("pane-art"), key = [s.id, a.id, a.version, UI.entry || "", UI.device].join(":");
+  if (UI.entryFor !== a.id) { UI.entryFor = a.id; UI.entry = null; UI.ver = null; }
+  const p = $("pane-art"), key = [s.id, a.id, a.version, a.updated, UI.ver || "", UI.entry || "", UI.device].join(":");
   if (UI.rendered !== key) {
     UI.rendered = key; p.classList.add("flush"); UI.logs = [];
-    const pages = pagesOf(a), curPage = UI.entry && a.files[UI.entry] != null ? UI.entry : a.entry;
-    p.innerHTML = '<div class="avh"><button class="ib" data-a="back" title="Back">' + I("back") + '</button><span class="t"></span><span class="xs" data-busy="' + esc(a.id) + '"><span class="bw"><i class="spin">' + I("loader", 12) + '</i>Agent is working on this</span><span class="br">Ready</span></span><span class="v">v' + a.version + "</span></div>" +
+    const v = artView(a), pages = pagesOf(v), curPage = v.entry, hist = (a.history || []).slice().reverse();
+    p.innerHTML = '<div class="avh"><button class="ib" data-a="back" title="Back">' + I("back") + '</button><span class="t"></span><span class="xs" data-busy="' + esc(a.id) + '"><span class="bw"><i class="spin">' + I("loader", 12) + '</i>Agent is working on this</span><span class="br">Ready</span></span>' + (hist.length ? '<select data-a="ver" title="Version"><option value="">v' + a.version + " (latest)</option>" + hist.map(x => '<option value="' + x.version + '"' + (UI.ver === x.version ? " selected" : "") + ">v" + x.version + "</option>").join("") + "</select>" + (UI.ver ? '<button class="btn sm" data-a="restore">Restore</button>' : "") : '<span class="v">v' + a.version + "</span>") + "</div>" +
       '<div class="avt"><div class="seg"><button data-a="v-preview">' + I("eye", 15) + 'Preview</button><button data-a="v-code">' + I("code", 15) + 'Code</button><button data-a="v-console">' + I("term", 15) + 'Console<b class="cbadge"></b></button></div><div class="grow"></div>' +
       (pages.length > 1 ? '<select data-a="page" title="Page">' + pages.map(n => '<option value="' + esc(n) + '"' + (n === curPage ? " selected" : "") + ">" + esc(n) + "</option>").join("") + "</select>" : "") +
       '<button class="ib" data-a="pick" title="Point at an element and ask about it">' + I("target", 17) + '</button><button class="ib" data-a="shot" title="Attach a screenshot to your message (Shift-click to save it)">' + I("camera", 17) + '</button><button class="ib" data-a="dev" title="Size: ' + ({fit: "fit panel", phone: "phone", tablet: "tablet"}[UI.device] || "fit panel") + ' (click to change)">' + I(UI.device === "phone" ? "phone" : "monitor", 17) + '</button><button class="ib" data-a="full" title="Full screen">' + I("expand", 17) + '</button><button class="ib" data-a="reload" title="Reload">' + I("refresh", 17) + '</button><button class="ib" data-a="tab" title="Open in new tab">' + I("ext", 17) + '</button><button class="ib" data-a="dl" title="Download">' + I("download", 17) + '</button><button class="ib" data-a="del" title="Delete">' + I("trash", 17) + "</button></div>" +
       '<div class="vbody"><div class="vp vp-preview ' + (UI.device === "phone" ? "phone" : UI.device === "tablet" ? "tablet" : "") + '"></div><div class="vp vp-code hidden"></div><div class="vp vp-console hidden"><div class="cons"><div class="cl"></div></div><button class="btn ghost sm" data-a="clr" style="margin:8px 0 0">Clear</button></div></div>';
     p.querySelector(".avh .t").textContent = a.title;
     const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock"); f.title = a.title;
-    f.srcdoc = A.build(artView(a), "view-" + a.id + "-" + a.version, md); p.querySelector(".vp-preview").appendChild(f);
-    renderCode(a); renderCons();
-    p.onchange = ev => { const b = ev.target.closest("[data-a=page]"); if (b) { UI.entry = b.value; UI.rendered = ""; renderRight(); } };
+    f.srcdoc = A.build(v, "view-" + a.id + "-" + a.version, md); p.querySelector(".vp-preview").appendChild(f);
+    renderCode(v); renderCons();
+    p.onchange = ev => { const vs = ev.target.closest("[data-a=ver]"); if (vs) { UI.ver = +vs.value || null; UI.rendered = ""; renderRight(); return; } const b = ev.target.closest("[data-a=page]"); if (b) { UI.entry = b.value; UI.rendered = ""; renderRight(); } };
     p.onclick = ev => {
       const b = ev.target.closest("[data-a]"); if (!b || b.tagName === "SELECT") return; const act = b.dataset.a;
+      if (act === "restore") { restoreVersion(s, a); return; }
       if (act.indexOf("v-") === 0) { UI.vtab = act.slice(2); setVtab(); }
       else if (act === "back") closeArtifact();
       else if (act === "reload") { UI.rendered = ""; renderRight(); }
@@ -545,7 +554,7 @@ function renderArtDetail(s, a) {
       else if (act === "full") openFullscreen(a);
       else if (act === "tab") { const page = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(a.title) + '</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block}</style><iframe sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock" srcdoc="' + esc(A.build(artView(a), "tab", md)) + '"></iframe>';
         window.open(URL.createObjectURL(new Blob([page], {type: "text/html"})), "_blank"); }
-      else if (act === "dl") downloadArt(a);
+      else if (act === "dl") downloadArt(artView(a));
       else if (act === "del") { if (confirm("Delete artifact \"" + a.title + "\"?")) { delete s.artifacts[a.id]; saveAll(); closeArtifact(); } }
       else if (act === "clr") { UI.logs = []; renderCons(); }
     };
@@ -598,6 +607,7 @@ function openFullscreen(a) {
 }
 window.addEventListener("message", e => {
   const d = e.data; if (!d || !d.oa || d.t === "rpc" || !UI.art) return; const a = cur().artifacts[UI.art]; if (!a || d.id !== "view-" + a.id + "-" + a.version) return;
+  if (d.t === "ready") return;
   if (d.t === "nav") { const f = A.norm(String(d.m).split("#")[0].split("?")[0]); if (a.files[f] != null) { UI.entry = f; UI.rendered = ""; renderRight(); } else { UI.logs.push({t: "warn", m: "Link to a missing file: " + d.m}); renderCons(); } return; }
   UI.logs.push({t: d.t, m: String(d.m).slice(0, 800)}); renderCons();
 });
@@ -711,10 +721,10 @@ window.OpenAgent = {
   }
 };
 async function loadPlugins() {
-  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=19")).json()); } catch (e) { console.warn("details", e); }
+  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=20")).json()); } catch (e) { console.warn("details", e); }
   try {
     const list = await (await fetch("plugins/index.json")).json();
-    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=19"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
+    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=20"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
   } catch (e) { console.warn("plugins", e); }
 }
 
@@ -756,10 +766,10 @@ const CORE = [
   ["remind_set", "text, mode? (\"once\" | \"always\"), after_steps? — leave a note for your future self"], ["remind_clear", "id? (omit to clear all)"],
   ["memory_set", "key, value"], ["memory_get", "key?"], ["memory_delete", "key"],
   ["memory_raw", "— the automatic raw log of everything that happened (messages, actions, results) plus your memory, complete"],
-  ["artifact_create", "id, title, files:{\"path\":\"content\"}, type?, entry?, description? — create or fully replace an artifact"],
+  ["artifact_create", "id, title, files:{\"path\":\"content\"}, type?, entry?, description?, new? — create an artifact, or rewrite an existing one: reuse its id and it is saved as a new version. Set new:true only if the user asked for a separate copy. Languages: html, md, svg, js, jsx/tsx (React), ts, py (Python), mmd (Mermaid)"],
   ["artifact_write_file", "id, path, content"], ["artifact_patch", "id, path, find, replace — replace exact text that occurs once"],
   ["artifact_read", "id, path? — read a file, or list files"], ["artifact_list", ""], ["artifact_delete", "id"],
-  ["artifact_look", "id, width?, height?, full_page?, screenshot? (default true) — open the page in a hidden browser and see it: returns an attached screenshot, the visible text, and clickable/typeable elements with index i, selector and position"],
+  ["artifact_look", "id, width?, height?, full_page?, screenshot? (default true) — see the page at the size the user sees it (omit width/height for that): returns an attached screenshot, the visible text, and clickable/typeable elements with index i, selector and position"],
   ["artifact_interact", "id, steps:[...], width?, height? — run steps in ONE live page, then return the same view. Steps: {type:\"click\",i|selector|text|x,y} {type:\"type\",i|selector,text,clear?,submit?} {type:\"key\",key,hold?} {type:\"scroll\",y|dy|to:\"top\"|\"bottom\"|i} {type:\"hover\",...} {type:\"select\",i|selector,value} {type:\"eval\",code} {type:\"wait\",ms}"],
   ["artifact_open", "id — show it to the user"], ["artifact_run", "id, wait_ms? — run it in a sandbox; returns console output and errors"],
   ["fetch", "url, method?, headers?, body?, proxy?"], ["fetch_text", "url, max_chars?, proxy? — readable text of a page"],
@@ -778,7 +788,17 @@ const READ = /^(artifact_look|artifact_interact|agent_list|agent_get|project_fil
 const READ_PLUGIN = /^(get|list|search|read|me|top|item|forecast|summary|price|select|query|first|find|show|help)/i;
 const isRead = name => READ.test(name) || /^(repo\.(open|tree|grep|outline|read|diff|status)|search\.web)$/.test(name) || (name.indexOf(".") > 0 && READ_PLUGIN.test(name.split(".")[1]));
 function getArt(s, a) { const x = s.artifacts[A.slug(a.id)] || s.artifacts[a.id]; if (!x) throw new Error("No artifact \"" + a.id + "\". Existing: " + (Object.keys(s.artifacts).join(", ") || "none")); return x; }
-function touchArt(s, art) { art.updated = Date.now(); art.version++; art.lastRun = s.runId; art.type = art.type_fixed ? art.type : A.detect(art); saveAll(); ping(); if (isActive(s)) { UI.rendered = ""; renderRight(); } }
+// One version per request: the first change in a turn keeps the old copy and bumps the number.
+function startVersion(s, art) {
+  if (!art.version || art.lastRun === s.runId) return;
+  const h = art.history || (art.history = []);
+  h.push({version: art.version, files: Object.assign({}, art.files), entry: art.entry, at: art.updated});
+  while (h.length > 10 || (h.length && h.reduce((n, x) => n + A.size(x.files), 0) > 300000)) h.shift();
+  art.version++; art.lastRun = s.runId;
+  addUi(s, {cls: "step", kind: "note", text: art.title + " is now v" + art.version});
+}
+const baseTitle = t => String(t || "").toLowerCase().replace(/[([]?\b(v(ersion)?[\s._-]*\d+(\.\d+)*|new|updated|improved|revised|final|fixed|copy)\b[)\]]?/g, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+function touchArt(s, art) { art.updated = Date.now(); if (!art.version) art.version = 1; art.lastRun = s.runId; art.type = art.type_fixed ? art.type : A.detect(art); saveAll(); ping(); if (isActive(s)) { UI.rendered = ""; renderRight(); } }
 const host = u => { try { return new URL(u).host; } catch (e) { return short(u, 30); } };
 function lab(name, a, res) {
   a = a || {}; const q = x => "“" + short(x, 40) + "”";
@@ -808,11 +828,19 @@ const sleepMs = ms => new Promise(r => setTimeout(r, ms));
 function makeThumb(dataUrl, max) {
   return new Promise(res => { const im = new Image(); im.onload = () => { const k = Math.min(1, (max || 360) / Math.max(im.width, im.height)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k)); const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", 0.6)); }; im.onerror = () => res(null); im.src = dataUrl; });
 }
+function userViewport() {
+  const f = previewFrame(); if (f && f.clientWidth > 100 && f.clientHeight > 100) return {w: f.clientWidth, h: f.clientHeight};
+  const vw = window.innerWidth || 1024, vh = window.innerHeight || 720;
+  return {w: vw <= 820 ? vw : Math.min(640, Math.round(vw * 0.42)), h: Math.max(400, vh - 170)};
+}
 async function lookArtifact(c, a, steps) {
   const art = getArt(c.s, a);
-  if (!A.runnable(art) || art.type === "javascript") return "This artifact has no visual page to look at. Only html, svg and markdown artifacts can be viewed; use artifact_run for scripts.";
-  const w = Math.min(Math.max(+a.width || 1024, 240), 1600), h = Math.min(Math.max(+a.height || 720, 240), 1200);
-  const ses = await A.session(art, {width: w, height: h, settle: Math.min(+a.settle_ms || 900, 5000)}, md), log = [];
+  if (!A.visual(art)) return "This artifact has no visual page to look at. Only web pages, React apps, svg, markdown and diagrams can be viewed; use artifact_run for scripts.";
+  const seen = userViewport();
+  const w = Math.min(Math.max(+a.width || seen.w, 240), 1600), h = Math.min(Math.max(+a.height || seen.h, 240), 1200);
+  // if the user has this artifact on screen, look at that exact page instead of a fresh copy
+  const live = !steps.length && !a.width && !a.height && !a.full_page && isActive(c.s) && UI.right && UI.art === art.id && UI.vtab === "preview" && !UI.ver && !UI.entry && UI.rendered ? previewFrame() : null;
+  const ses = live && live.clientWidth > 100 ? {logs: UI.logs.slice(), close() {}, call: (cmd, args, t) => A.rpc(live.contentWindow, viewId(art), cmd, args, t)} : await A.session(art, {width: w, height: h, settle: Math.min(+a.settle_ms || 900, 5000)}, md), log = [];
   try {
     for (let i = 0; i < Math.min(steps.length, 25); i++) {
       const st = steps[i] || {}, type = String(st.type || st.action || "").toLowerCase();
@@ -825,6 +853,8 @@ async function lookArtifact(c, a, steps) {
     const outline = await ses.call("outline", {}, 8000); let shot = null, shotErr = "";
     if (a.screenshot !== false) { try { shot = await ses.call("screenshot", {full_page: !!a.full_page, max_width: 1000, quality: 0.74}, 15000); } catch (e) { shotErr = String(e.message || e); } }
     const res = {viewport: outline.viewport, title: outline.title, steps: log, text: outline.text, elements: outline.elements.slice(0, 40), console: ses.logs.slice(0, 20), errors: ses.logs.filter(l => l.t === "error").length};
+    if (live) res.source = "the live preview the user has on screen right now";
+    if (shot && shot.missing) res.capture_note = shot.missing + " image(s) could not be drawn into the screenshot. That is a limit of the capture, not necessarily a bug; do not rewrite the page for it.";
     if (shot) { res.screenshot = "attached as an image (" + shot.w + "x" + shot.h + ", coordinates in CSS pixels of the " + outline.viewport.w + "x" + outline.viewport.h + " viewport)" + (SET.vision ? "" : "; this model cannot view images, so rely on text and elements"); Object.defineProperty(res, "__image", {value: shot.data, enumerable: false}); }
     else res.screenshot = a.screenshot === false ? "skipped" : "unavailable: " + (shotErr || "unknown") + ". Use text and elements.";
     return res;
@@ -879,7 +909,7 @@ const ACTIONS_EXTRA = {
   async agent_use(a, c) { if (a.id !== "default" && !DB.agents[a.id]) throw new Error("No agent \"" + a.id + "\""); setAgent(c.s, a.id); return "This thread now uses " + agentOf(c.s).name + ". Its instructions apply from your next reply."; },
   async project_files(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); return Object.keys(p.files).map(k => ({id: k, title: p.files[k].title, files: Object.keys(p.files[k].files)})); },
   async project_read(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = p.files[a.id]; if (!x) throw new Error("No project artifact \"" + a.id + "\". Existing: " + (Object.keys(p.files).join(", ") || "none")); if (!a.path) return {id: x.id, title: x.title, files: Object.keys(x.files)}; if (x.files[a.path] == null) throw new Error("No file \"" + a.path + "\" in it. Files: " + Object.keys(x.files).join(", ")); return x.files[a.path]; },
-  async project_load(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = p.files[a.id]; if (!x) throw new Error("No project artifact \"" + a.id + "\""); const cp = JSON.parse(JSON.stringify(x)); cp.updated = Date.now(); c.s.artifacts[cp.id] = cp; ping(); return "Copied " + cp.id + " into this thread."; },
+  async project_load(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = p.files[a.id]; if (!x) throw new Error("No project artifact \"" + a.id + "\""); const cp = JSON.parse(JSON.stringify(x)); cp.lastRun = null; cp.updated = Date.now(); c.s.artifacts[cp.id] = cp; ping(); return "Copied " + cp.id + " into this thread."; },
   async project_save(a, c) { const p = projectOf(c.s); if (!p) throw new Error("This thread is not in a project."); const x = getArt(c.s, a); p.files[x.id] = JSON.parse(JSON.stringify(x)); p.updated = Date.now(); saveAll(); return "Saved " + x.id + " to project " + p.name; }
 };
 const ACTIONS = Object.assign({},ACTIONS_EXTRA,{
@@ -913,20 +943,27 @@ const ACTIONS = Object.assign({},ACTIONS_EXTRA,{
     if (!files || typeof files !== "object" || Array.isArray(files)) throw new Error("files must be an object like {\"index.html\":\"<!doctype html>...\"}");
     const clean = {}; Object.keys(files).forEach(k => { clean[A.norm(k)] = typeof files[k] === "string" ? files[k] : JSON.stringify(files[k], null, 2); });
     if (!Object.keys(clean).length) throw new Error("files is empty"); if (A.size(clean) > 700000) throw new Error("artifact too large (limit ~700 KB)");
-    const id = A.slug(a.id || a.title), ex = s.artifacts[id];
-    const art = {id, title: String(a.title || (ex && ex.title) || id).slice(0, 120), description: a.description != null ? String(a.description).slice(0, 300) : (ex ? ex.description : ""), files: clean, entry: a.entry && clean[A.norm(a.entry)] != null ? A.norm(a.entry) : A.pickEntry(clean), version: ex ? ex.version : 0, created: ex ? ex.created : Date.now(), updated: Date.now()};
-    art.type = a.type && ["html", "markdown", "svg", "javascript", "data", "code"].indexOf(a.type) >= 0 ? a.type : A.detect(art); art.type_fixed = !!(a.type && art.type === a.type);
+    let id = A.slug(a.id || a.title), ex = s.artifacts[id];
+    if (!ex && a.new !== true) {
+      const t = baseTitle(a.title || a.id), type = A.detect({files: clean, entry: a.entry && clean[A.norm(a.entry)] != null ? A.norm(a.entry) : null});
+      const same = t && Object.keys(s.artifacts).map(k => s.artifacts[k]).filter(x => x.type === type && baseTitle(x.title) === t).sort((x, y) => y.updated - x.updated)[0];
+      if (same) { id = same.id; ex = same; a = Object.assign({}, a, {title: same.title}); }
+    } else if (!ex) { for (let n = 2; s.artifacts[id]; n++) id = A.slug(a.id || a.title) + "-" + n; }
+    else if (a.new === true) { const base = id; for (let n = 2; s.artifacts[id]; n++) id = base + "-" + n; ex = null; }
+    if (ex) startVersion(s, ex);
+    const art = {id, title: String(a.title || (ex && ex.title) || id).slice(0, 120), description: a.description != null ? String(a.description).slice(0, 300) : (ex ? ex.description : ""), files: clean, entry: a.entry && clean[A.norm(a.entry)] != null ? A.norm(a.entry) : A.pickEntry(clean), version: ex ? ex.version : 0, lastRun: ex ? ex.lastRun : null, history: ex ? ex.history : [], created: ex ? ex.created : Date.now(), updated: Date.now()};
+    art.type = a.type && ["html", "markdown", "svg", "javascript", "data", "code", "react", "typescript", "python", "mermaid"].indexOf(a.type) >= 0 ? a.type : A.detect(art); art.type_fixed = !!(a.type && art.type === a.type);
     s.artifacts[id] = art; touchArt(s, art);
     if (!s.ui.some(e => e.cls === "artifact" && e.aid === id)) addUi(s, {cls: "artifact", aid: id});
     if (isActive(s) && SET.autoOpen && !UI.right && window.innerWidth > 1100) openArtifact(id);
-    return {id, version: art.version, entry: art.entry, files: Object.keys(clean), hint: "Call artifact_run to test it."};
+    return {id, version: art.version, entry: art.entry, files: Object.keys(clean), title: art.title, hint: (ex ? "Saved as version " + art.version + " of \"" + art.title + "\". " : "") + "Call artifact_run to test it."};
   },
-  async artifact_write_file(a, c) { const art = getArt(c.s, a); if (!a.path) throw new Error("path required"); art.files[A.norm(a.path)] = String(a.content == null ? "" : a.content); if (!art.entry || art.files[art.entry] == null) art.entry = A.pickEntry(art.files); touchArt(c.s, art); return {id: art.id, version: art.version, files: Object.keys(art.files)}; },
+  async artifact_write_file(a, c) { const art = getArt(c.s, a); if (!a.path) throw new Error("path required"); startVersion(c.s, art); art.files[A.norm(a.path)] = String(a.content == null ? "" : a.content); if (!art.entry || art.files[art.entry] == null) art.entry = A.pickEntry(art.files); touchArt(c.s, art); return {id: art.id, version: art.version, files: Object.keys(art.files)}; },
   async artifact_patch(a, c) {
     const art = getArt(c.s, a), p = A.norm(a.path || ""), src = art.files[p]; if (src == null) throw new Error("No file \"" + p + "\". Files: " + Object.keys(art.files).join(", "));
     const i = src.indexOf(String(a.find)); if (i < 0) throw new Error("`find` text not found in " + p + ". Use artifact_read to see the current content.");
     if (src.indexOf(String(a.find), i + 1) >= 0) throw new Error("`find` matches more than once in " + p + ". Include more surrounding text.");
-    art.files[p] = src.slice(0, i) + String(a.replace == null ? "" : a.replace) + src.slice(i + String(a.find).length); touchArt(c.s, art); return {id: art.id, version: art.version, patched: p};
+    startVersion(c.s, art); art.files[p] = src.slice(0, i) + String(a.replace == null ? "" : a.replace) + src.slice(i + String(a.find).length); touchArt(c.s, art); return {id: art.id, version: art.version, patched: p};
   },
   async artifact_read(a, c) { const art = getArt(c.s, a); if (!a.path) return {id: art.id, title: art.title, entry: art.entry, files: Object.keys(art.files).map(n => ({path: n, bytes: art.files[n].length}))}; const p = A.norm(a.path); if (art.files[p] == null) throw new Error("No file \"" + p + "\""); return art.files[p]; },
   async artifact_list(a, c) { return Object.keys(c.s.artifacts).map(k => { const x = c.s.artifacts[k]; return {id: x.id, title: x.title, type: x.type, version: x.version, files: Object.keys(x.files)}; }); },
@@ -1068,7 +1105,7 @@ Reply with exactly ONE JSON object and nothing else:
 2. If the request needs more than one step, your first reply must call plan_set (add substeps and descriptions where useful). Keep it current: plan_update a step to done, failed or skipped (with a note) as you finish it; the next step activates automatically. Add steps any time with plan_add; ids never renumber. Do not finish while steps are open.
 3. Never invent actions, plugins, arguments, file names, ids, URLs or data. Use only names from CORE ACTIONS, RECENT PLUGIN ACTIONS, or what plugin_help returns. If unsure about a fact regarding your own work, look it up (artifact_list, artifact_read, progress_get, memory_raw) instead of guessing.
 4. Never say you did something unless an action result confirms it. If an action fails, read the error and change something. Do not repeat the same failing call.
-5. Deliverables are ARTIFACTS: complete working files, several files are fine and load together. Use classic scripts (no import/export between files), avoid external CDNs; localStorage works but is in-memory only (not saved between reloads). Test with artifact_run, then LOOK at web pages with artifact_look (screenshot, text, element list) and try the main flows with artifact_interact (click, type, key, scroll) before finishing. Fix what you see.
+5. Deliverables are ARTIFACTS: complete working files, several files are fine and load together. Use classic scripts (no import/export between files), avoid external CDNs (React, TypeScript, Python and Mermaid runtimes are already built in: name files .jsx/.tsx, .ts, .py or .mmd; React files export default a component and may import react and each other). When asked to change, fix or extend something that exists, edit THAT artifact (artifact_patch, artifact_write_file, or artifact_create with the same id): the app keeps the old copy and labels the result as the next version. Never make a "v2" or "new" artifact unless the user asks for a separate one. localStorage works but is in-memory only (not saved between reloads). Test with artifact_run, then LOOK at web pages with artifact_look (screenshot, text, element list) and try the main flows with artifact_interact (click, type, key, scroll) before finishing. Fix what you see.
 6. Notes are optional: memory_set for facts, summary_set at milestones, remind_set for your future self. The app records a raw log and condenses old messages automatically, so you will not lose track.
 7. Skills are optional playbooks (below). Call skill_get when you are unsure how to do a type of task well. If you used one, check its checklist (skill_get with section "checklist") before finishing.
 8. A plugin marked [NOT CONFIGURED] needs the user: call ask_user.

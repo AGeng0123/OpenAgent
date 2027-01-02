@@ -7,7 +7,7 @@ window.OAArt = (() => {
   const fmtSize = n => n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KB";
   function pickEntry(files) {
     const k = Object.keys(files);
-    return k.find(x => x.toLowerCase() === "index.html") || k.find(x => /\.html?$/i.test(x)) || k.find(x => /\.(m?js)$/i.test(x)) || k.find(x => /\.(md|svg)$/i.test(x)) || k[0];
+    return k.find(x => x.toLowerCase() === "index.html") || k.find(x => /\.html?$/i.test(x)) || k.find(x => /(^|\/)(app|main|index)\.(jsx|tsx|ts|py)$/i.test(x)) || k.find(x => /\.(jsx|tsx)$/i.test(x)) || k.find(x => /\.(m?js|ts|py|mmd|mermaid)$/i.test(x)) || k.find(x => /\.(md|svg)$/i.test(x)) || k[0];
   }
   function detect(art) {
     const e = extOf(art.entry || pickEntry(art.files));
@@ -15,14 +15,28 @@ window.OAArt = (() => {
     if (e === "md" || e === "markdown") return "markdown";
     if (e === "svg") return "svg";
     if (e === "js" || e === "mjs") return "javascript";
+    if (e === "jsx" || e === "tsx") return "react";
+    if (e === "ts") return "typescript";
+    if (e === "py") return "python";
+    if (e === "mmd" || e === "mermaid") return "mermaid";
     if (e === "csv" || e === "json" || e === "txt") return "data";
     return "code";
   }
-  const KIND = {html: ["Web page", "globe"], markdown: ["Document", "doc"], svg: ["Image", "image"], javascript: ["Script", "term"], data: ["Data", "file"], code: ["Code", "code"]};
+  const KIND = {html: ["Web page", "globe"], markdown: ["Document", "doc"], svg: ["Image", "image"], javascript: ["Script", "term"], data: ["Data", "file"], code: ["Code", "code"], react: ["React app", "globe"], typescript: ["TypeScript", "term"], python: ["Python", "term"], mermaid: ["Diagram", "image"]};
   const kind = art => KIND[art.type] || KIND.code;
-  const runnable = art => ["html", "svg", "javascript", "markdown"].indexOf(art.type) >= 0;
+  const runnable = art => ["html", "svg", "javascript", "markdown", "react", "typescript", "python", "mermaid"].indexOf(art.type) >= 0;
+  const visual = art => ["html", "svg", "markdown", "react", "mermaid"].indexOf(art.type) >= 0;
+  // these load a runtime first and say when they are done
+  const slow = art => ["react", "typescript", "python", "mermaid"].indexOf(art.type) >= 0;
+  const CDN = {
+    react: "https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.development.js",
+    reactDom: "https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.development.js",
+    ts: "https://cdn.jsdelivr.net/npm/typescript@5.6.3/lib/typescript.js",
+    mermaid: "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js",
+    pyodide: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
+  };
 
-  const HOOK = '<script>(function(){var P=function(t,a){try{parent.postMessage({oa:1,id:window.__oaid,t:t,m:a.map(function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){P(k,[].slice.call(arguments));try{o.apply(console,arguments)}catch(e){}}});window.addEventListener("error",function(e){P("error",[e.message+(e.lineno?" (line "+e.lineno+")":"")])});window.addEventListener("unhandledrejection",function(e){P("error",["Unhandled: "+(e.reason&&e.reason.message||e.reason)])});document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||/^(https?:|mailto:|tel:|#|javascript:|data:|blob:)/i.test(h))return;e.preventDefault();P("nav",[h])},true)})();<\/script>';
+  const HOOK = '<script>(function(){var P=function(t,a){try{parent.postMessage({oa:1,id:window.__oaid,t:t,m:a.map(function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){P(k,[].slice.call(arguments));try{o.apply(console,arguments)}catch(e){}}});window.__oaready=function(){P("ready",[])};window.addEventListener("error",function(e){P("error",[e.message+(e.lineno?" (line "+e.lineno+")":"")])});window.addEventListener("unhandledrejection",function(e){P("error",["Unhandled: "+(e.reason&&e.reason.message||e.reason)])});document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||/^(https?:|mailto:|tel:|#|javascript:|data:|blob:)/i.test(h))return;e.preventDefault();P("nav",[h])},true)})();<\/script>';
 
   const isHtml = k => /\.html?$/i.test(k);
   const isModule = src => /^\s*(import\s[^(]|export\s)/m.test(String(src));
@@ -47,6 +61,75 @@ window.OAArt = (() => {
     return Object.keys(files).filter(k => /\.(css|m?js)$/i.test(k) && k !== entry && hay.indexOf(k) < 0 && hay.indexOf(k.split("/").pop()) < 0);
   }
   const BASE_CSS = "<style>body{font:15px/1.6 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;margin:0;padding:18px;color:#1f1e1d;background:#fff}pre{background:#f4f2ea;padding:12px;border-radius:10px;overflow:auto;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap}code{background:#f4f2ea;padding:1px 5px;border-radius:5px}pre code{background:none;padding:0}img,svg{max-width:100%}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}</style>";
+  // Runs INSIDE the page: JSX, TSX and TypeScript with imports between the artifact's files.
+  function bootModules(files, entry, isReact) {
+    var cache = {}, rendered = false, has = function (k) { return Object.prototype.hasOwnProperty.call(files, k); };
+    function done() { setTimeout(window.__oaready, 150); }
+    try {
+      if (!window.ts || (isReact && (!window.React || !window.ReactDOM))) throw new Error("Couldn't load the " + (isReact ? "React" : "TypeScript") + " runtime. Check the connection and reload.");
+      var RD = isReact ? Object.assign({}, window.ReactDOM) : null;
+      if (RD) ["createRoot", "hydrateRoot", "render"].forEach(function (n) { var f = window.ReactDOM[n]; if (f) RD[n] = function () { rendered = true; return f.apply(window.ReactDOM, arguments); }; });
+      var find = function (from, spec) {
+        var parts = spec.charAt(0) === "/" ? [] : from.split("/").slice(0, -1);
+        spec.split("/").forEach(function (p) { if (p === "..") parts.pop(); else if (p && p !== ".") parts.push(p); });
+        var base = parts.join("/"), tries = ["", ".tsx", ".ts", ".jsx", ".js", "/index.tsx", "/index.ts", "/index.jsx", "/index.js"];
+        for (var i = 0; i < tries.length; i++) if (has(base + tries[i])) return base + tries[i];
+        throw new Error("No file \"" + spec + "\" (imported by " + from + ")");
+      };
+      var load = function (k) {
+        if (cache[k]) return cache[k].exports;
+        var mod = cache[k] = { exports: {} }, src = files[k];
+        if (/\.css$/i.test(k)) { var st = document.createElement("style"); st.textContent = src; document.head.appendChild(st); return mod.exports; }
+        if (/\.json$/i.test(k)) { mod.exports = JSON.parse(src); return mod.exports; }
+        var out = window.ts.transpileModule(src, { fileName: k, reportDiagnostics: true, compilerOptions: { module: window.ts.ModuleKind.CommonJS, target: window.ts.ScriptTarget.ES2020, jsx: window.ts.JsxEmit.React, esModuleInterop: true, allowJs: true } });
+        var bad = (out.diagnostics || [])[0];
+        if (bad) throw new Error(k + ": " + window.ts.flattenDiagnosticMessageText(bad.messageText, " ") + (bad.file && bad.start != null ? " (line " + (bad.file.getLineAndCharacterOfPosition(bad.start).line + 1) + ")" : ""));
+        var req = function (spec) {
+          if (isReact && spec === "react") return window.React;
+          if (isReact && (spec === "react-dom" || spec === "react-dom/client")) return RD;
+          if (spec.charAt(0) !== "." && spec.charAt(0) !== "/") throw new Error("Package \"" + spec + "\" isn't available. Only react, react-dom and files in this artifact can be imported.");
+          return load(find(k, spec));
+        };
+        new Function("require", "module", "exports", "React", out.outputText)(req, mod, mod.exports, window.React);
+        return mod.exports;
+      };
+      Object.keys(files).filter(function (k) { return /\.css$/i.test(k); }).forEach(load);
+      var ex = load(entry);
+      if (isReact && !rendered) {
+        var C = ex && (ex.default || ex.App) || (typeof App === "function" ? App : null);
+        if (C) window.ReactDOM.createRoot(document.getElementById("root")).render(window.React.createElement(C));
+        else console.warn("Nothing was rendered: export default a component from " + entry + ".");
+      }
+    } catch (e) { console.error(e && e.message || String(e)); }
+    done();
+  }
+  function bootPython(files, entry, url) {
+    (async function () {
+      try {
+        if (!window.loadPyodide) throw new Error("Couldn't load the Python runtime. Check the connection and reload.");
+        var py = await window.loadPyodide({ indexURL: url, stdout: function (m) { console.log(m); }, stderr: function (m) { console.warn(m); } });
+        Object.keys(files).forEach(function (k) { var dir = k.split("/").slice(0, -1).join("/"); if (dir) py.FS.mkdirTree(dir); py.FS.writeFile(k, files[k]); });
+        document.getElementById("out").textContent = "";
+        await py.loadPackagesFromImports(files[entry]);
+        await py.runPythonAsync(files[entry]);
+      } catch (e) { console.error(e && e.message || String(e)); }
+      window.__oaready();
+    })();
+  }
+  function bootMermaid(src) {
+    (async function () {
+      try {
+        if (!window.mermaid) throw new Error("Couldn't load the diagram runtime. Check the connection and reload.");
+        window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", htmlLabels: false, flowchart: { htmlLabels: false } });
+        var r = await window.mermaid.render("oadiagram", src);
+        document.getElementById("d").innerHTML = r.svg;
+      } catch (e) { document.getElementById("d").textContent = e && e.message || String(e); console.error(e && e.message || String(e)); }
+      window.__oaready();
+    })();
+  }
+  const data = v => JSON.stringify(v).replace(/</g, "\\u003c");
+  const lib = u => '<script src="' + u + '" crossorigin="anonymous"><\/script>';
+  const MIRROR = 'var __o=document.getElementById("out");["log","info","warn","error"].forEach(function(k){var f=console[k];console[k]=function(){try{__o.textContent+=[].slice.call(arguments).map(function(x){return typeof x==="string"?x:JSON.stringify(x)}).join(" ")+"\\n"}catch(e){}f.apply(console,arguments)}});';
   function build(art, id, mdfn) {
     const files = art.files, entry = art.entry && files[art.entry] != null ? art.entry : pickEntry(files), ext = extOf(entry), src = String(files[entry] == null ? "" : files[entry]);
     const head = '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
@@ -70,8 +153,13 @@ window.OAArt = (() => {
       if (tailJs) { if (/<\/body>/i.test(d)) d = d.replace(/<\/body>/i, m => tailJs + m); else d += tailJs; }
       return d;
     }
+    if (ext === "jsx" || ext === "tsx" || ext === "ts") {
+      const isReact = ext !== "ts";
+      return "<!doctype html><html><head>" + head + BASE_CSS + pre + "</head><body>" + (isReact ? '<div id="root"></div>' : '<pre id="out"></pre><script>' + MIRROR + "<\/script>") + (isReact ? lib(CDN.react) + lib(CDN.reactDom) : "") + lib(CDN.ts) + "<script>(" + bootModules.toString() + ")(" + data(files) + "," + data(entry) + "," + isReact + ");<\/script></body></html>";
+    }
+    if (ext === "py") return "<!doctype html><html><head>" + head + BASE_CSS + pre + '</head><body><pre id="out">Starting Python…</pre><script>' + MIRROR + "<\/script>" + lib(CDN.pyodide + "pyodide.js") + "<script>(" + bootPython.toString() + ")(" + data(files) + "," + data(entry) + "," + data(CDN.pyodide) + ");<\/script></body></html>";
+    if (ext === "mmd" || ext === "mermaid") return "<!doctype html><html><head>" + head + BASE_CSS + pre + '<style>#d{display:grid;place-items:center}#d svg{max-width:100%;height:auto}</style></head><body><div id="d"></div>' + lib(CDN.mermaid) + "<script>(" + bootMermaid.toString() + ")(" + data(src) + ");<\/script></body></html>";
     if (ext === "js" || ext === "mjs") {
-      const mirror = 'var __o=document.getElementById("out");["log","info","warn","error"].forEach(function(k){var f=console[k];console[k]=function(){try{__o.textContent+=[].slice.call(arguments).map(function(x){return typeof x==="string"?x:JSON.stringify(x)}).join(" ")+"\\n"}catch(e){}f.apply(console,arguments)}});';
       const order = Object.keys(files).filter(k => /\.m?js$/i.test(k) && k !== entry).concat([entry]);
       let scripts = "";
       order.forEach(k => { if (k !== entry && isModule(files[k])) extra.warn += "console.warn(" + JSON.stringify("OpenAgent: skipped " + k + " (uses import/export)") + ");"; else scripts += "<script>/* " + k + " */\n" + noScript(files[k]) + "<\/script>"; });
@@ -86,9 +174,11 @@ window.OAArt = (() => {
     return new Promise(res => {
       const f = document.createElement("iframe"); f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals");
       f.style.cssText = "position:fixed;left:0;top:0;width:800px;height:600px;border:0;opacity:.002;pointer-events:none;z-index:-1";
-      const logs = []; const h = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t !== "nav" && d.t !== "rpc") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); }; };
+      const logs = [], wait = slow(art); let timer, over = false;
+      const end = () => { if (over) return; over = true; clearTimeout(timer); window.removeEventListener("message", h); f.remove(); res(logs); };
+      const h = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t === "ready") { if (wait) { clearTimeout(timer); timer = setTimeout(end, Math.min(ms || 600, 5000)); } } else if (d.t !== "nav" && d.t !== "rpc") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); } };
       window.addEventListener("message", h); f.srcdoc = build(art, id, mdfn); document.body.appendChild(f);
-      setTimeout(() => { window.removeEventListener("message", h); f.remove(); res(logs); }, Math.min(Math.max(ms || 2500, 500), 15000));
+      timer = setTimeout(() => { if (wait) logs.push({t: "error", m: "Still running after 45 seconds"}); end(); }, wait ? 45000 : Math.min(Math.max(ms || 2500, 500), 15000));
     });
   }
 
@@ -99,6 +189,9 @@ window.OAArt = (() => {
       var mk = function () { var d = {}; return { getItem: function (k) { return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; }, setItem: function (k, v) { d[k] = String(v); }, removeItem: function (k) { delete d[k]; }, clear: function () { d = {}; }, key: function (i) { return Object.keys(d)[i] || null; }, get length() { return Object.keys(d).length; } }; };
       try { Object.defineProperty(window, "localStorage", { value: mk(), configurable: true }); Object.defineProperty(window, "sessionStorage", { value: mk(), configurable: true }); } catch (x) {}
     }
+    // WebGL canvases are blank in captures unless the drawing buffer is kept
+    var gc = window.HTMLCanvasElement && HTMLCanvasElement.prototype.getContext;
+    if (gc) HTMLCanvasElement.prototype.getContext = function (type, opts) { return gc.call(this, type, /webgl/.test(type) ? Object.assign({}, opts, { preserveDrawingBuffer: true }) : opts); };
     function post(m) { try { var o = { oa: 1, id: ID, t: "rpc" }; for (var k in m) o[k] = m[k]; parent.postMessage(o, "*"); } catch (e) {} }
     function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
     function vis(e) { var r = e.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return false; var cs = getComputedStyle(e); return cs.visibility !== "hidden" && cs.display !== "none" && +cs.opacity > 0; }
@@ -224,20 +317,30 @@ window.OAArt = (() => {
         try {
           var de = document.documentElement, W = Math.max(1, innerWidth), vh = innerHeight, total = Math.max(de.scrollHeight, vh), full = !!a.full_page, hh = full ? Math.min(total, 5000) : vh, sy = full ? 0 : Math.round(scrollY);
           var src = [].slice.call(de.querySelectorAll("*")), clone = de.cloneNode(true), dst = [].slice.call(clone.querySelectorAll("*"));
+          var pinned = [], scrolled = [], missing = 0;
           for (var i = 0; i < src.length && i < dst.length && i < 2500; i++) {
             var s = src[i], d = dst[i], tn = s.tagName;
             if (tn === "SCRIPT" || tn === "NOSCRIPT") { d.textContent = ""; continue; }
             if (tn === "STYLE" || tn === "LINK" || tn === "META" || tn === "TITLE" || tn === "HEAD") continue;
             var cs = getComputedStyle(s), t = ""; for (var j = 0; j < cs.length; j++) { if (cs[j] === "-webkit-text-fill-color") continue; t += cs[j] + ":" + cs.getPropertyValue(cs[j]) + ";"; }
+            // the capture is a still frame: animations must not restart from their first frame
+            t += "animation:none;transition:none;scrollbar-width:none;";
+            if (cs.position === "fixed" && cs.display !== "none") { var pr = s.getBoundingClientRect(); t += "position:absolute;left:" + pr.left + "px;top:" + (pr.top + scrollY) + "px;width:" + pr.width + "px;height:" + pr.height + "px;margin:0;right:auto;bottom:auto;transform:none;box-sizing:border-box;"; pinned.push(d); }
             d.setAttribute("style", t);
-            if (tn === "CANVAS") { try { var im = document.createElement("img"); im.src = s.toDataURL(); im.setAttribute("style", t); d.parentNode.replaceChild(im, d); } catch (e) {} }
+            if (s !== document.body && s !== de && (s.scrollTop || s.scrollLeft)) scrolled.push([d, s.scrollLeft, s.scrollTop]);
+            if (tn === "IMG") { try { if (!s.complete || !s.naturalWidth) throw 0; var ic = document.createElement("canvas"); ic.width = s.naturalWidth; ic.height = s.naturalHeight; ic.getContext("2d").drawImage(s, 0, 0); d.setAttribute("src", ic.toDataURL()); d.removeAttribute("srcset"); } catch (e) { if (String(s.getAttribute("src") || "").indexOf("data:") !== 0) missing++; } }
+            else if (tn === "CANVAS") { try { var im = document.createElement("img"); im.src = s.toDataURL(); im.setAttribute("style", t); d.parentNode.replaceChild(im, d); } catch (e) {} }
             else if (tn === "TEXTAREA") d.textContent = s.value;
             else if (tn === "INPUT") { d.setAttribute("value", s.value); if (s.checked) d.setAttribute("checked", ""); else d.removeAttribute("checked"); }
             else if (tn === "SELECT") { [].forEach.call(d.options, function (o, k) { if (s.options[k] && s.options[k].selected) o.setAttribute("selected", ""); else o.removeAttribute("selected"); }); }
           }
+          scrolled.forEach(function (x) { [].forEach.call(x[0].children, function (c) { c.setAttribute("style", (c.getAttribute("style") || "") + ";translate:" + -x[1] + "px " + -x[2] + "px;"); }); });
           var wrap = document.createElement("div"); wrap.setAttribute("xmlns", XH);
+          var bcs = getComputedStyle(document.body), bimg = bcs.backgroundImage !== "none" ? bcs.backgroundImage : getComputedStyle(de).backgroundImage;
+          wrap.setAttribute("style", "position:relative;width:" + W + "px;height:" + total + "px;overflow:hidden;" + (bimg && bimg !== "none" ? "background-image:" + bimg + ";" : ""));
           [].forEach.call(clone.querySelectorAll("head style"), function (st) { wrap.appendChild(st); });
           var body = clone.querySelector("body"); if (body) wrap.appendChild(body);
+          pinned.forEach(function (p) { wrap.appendChild(p); });
           var bg = getComputedStyle(document.body).backgroundColor, dbg = getComputedStyle(de).backgroundColor, tr = "rgba(0, 0, 0, 0)", base = (dbg && dbg !== tr) ? dbg : ((bg && bg !== tr) ? bg : "#fff");
           var xml = new XMLSerializer().serializeToString(wrap);
           var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + hh + '" viewBox="0 ' + sy + " " + W + " " + hh + '"><rect x="0" y="' + sy + '" width="' + W + '" height="' + hh + '" fill="' + base + '"/><foreignObject x="0" y="0" width="' + W + '" height="' + total + '">' + xml + "</foreignObject></svg>";
@@ -246,7 +349,7 @@ window.OAArt = (() => {
             try {
               var sc = Math.min(1, (a.max_width || 1100) / W), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(W * sc)); c.height = Math.max(1, Math.round(hh * sc));
               var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
-              resolve({ data: c.toDataURL("image/jpeg", a.quality || 0.78), w: c.width, h: c.height });
+              resolve({ data: c.toDataURL("image/jpeg", a.quality || 0.78), w: c.width, h: c.height, missing: missing });
             } catch (e) { reject(new Error("This browser blocked reading the screenshot (" + e.name + "). Use the text and element list instead.")); }
           };
           img.onerror = function () { reject(new Error("Could not render a screenshot of this page")); };
@@ -274,11 +377,14 @@ window.OAArt = (() => {
       const id = "s" + Date.now() + Math.random().toString(36).slice(2, 5), f = document.createElement("iframe"), w = o.width || 1024, h = o.height || 720, logs = [];
       f.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock");
       f.style.cssText = "position:fixed;left:0;top:0;width:" + w + "px;height:" + h + "px;border:0;background:#fff;opacity:.002;pointer-events:none;z-index:-1";
-      const lh = e => { const d = e.data; if (d && d.oa && d.id === id && d.t !== "rpc" && d.t !== "nav") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); };
-      window.addEventListener("message", lh); let done = false;
-      f.onload = () => { if (done) return; done = true; setTimeout(() => res({id, logs, call: (c, a, t) => rpc(f.contentWindow, id, c, a, t), close: () => { window.removeEventListener("message", lh); f.remove(); }}), o.settle || 700); };
+      let done = false, loaded = false, ready = !slow(art), timer;
+      const fail = () => { if (done) return; done = true; window.removeEventListener("message", lh); f.remove(); rej(new Error("The page did not finish loading")); };
+      const go = () => { if (done || !loaded || !ready) return; done = true; clearTimeout(timer); setTimeout(() => res({id, logs, call: (c, a, t) => rpc(f.contentWindow, id, c, a, t), close: () => { window.removeEventListener("message", lh); f.remove(); }}), o.settle || 700); };
+      const lh = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t === "ready") { ready = true; go(); } else if (d.t !== "rpc" && d.t !== "nav") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); } };
+      window.addEventListener("message", lh);
+      f.onload = () => { loaded = true; go(); };
       f.srcdoc = build(art, id, mdfn); document.body.appendChild(f);
-      setTimeout(() => { if (!done) { done = true; window.removeEventListener("message", lh); f.remove(); rej(new Error("The page did not finish loading")); } }, 10000);
+      timer = setTimeout(() => { if (loaded) { ready = true; go(); } else fail(); }, slow(art) ? 45000 : 10000);
     });
   }
   const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
@@ -304,5 +410,5 @@ window.OAArt = (() => {
     end.setUint32(0, 0x06054b50, true); end.setUint16(8, names.length, true); end.setUint16(10, names.length, true); end.setUint32(12, cs, true); end.setUint32(16, off, true);
     return new Blob(chunks.concat(cen, [new Uint8Array(end.buffer)]), {type: "application/zip"});
   }
-  return {norm, slug, extOf, size, fmtSize, pickEntry, detect, kind, runnable, build, run, zip, esc, rpc, session};
+  return {norm, slug, extOf, size, fmtSize, pickEntry, detect, kind, runnable, visual, slow, CDN, build, run, zip, esc, rpc, session};
 })();

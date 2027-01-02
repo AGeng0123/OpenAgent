@@ -5,6 +5,7 @@
 - Multiple files load together: index.html, style.css, app.js. Classic scripts sharing globals. No import/export between files, avoid external CDNs. localStorage works but is in-memory only.
 - Make the UI responsive (viewport meta tag, flexible layout) and usable by touch.
 - Keep state in variables; keep each file under about 300 lines.
+- Changing existing work: edit the same artifact id so it becomes a new version. Do not create a copy unless asked.
 - After artifact_create, call artifact_run. Read the console output, fix with artifact_patch, and run again until there are no errors. Run once more after your last edit.
 - For pages, call artifact_look to see the result and artifact_interact to click through the main flow.
 

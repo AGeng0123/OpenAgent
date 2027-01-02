@@ -74,6 +74,15 @@ setTimeout(async () => {
   global.setReplies(['{"thought":"look","actions":[{"action":"plan_set","args":{"steps":["look"]}},{"action":"artifact_interact","args":{"id":"pg","steps":[{"type":"click","i":0}]}}],"done":false}', '{"thought":"","actions":[{"action":"plan_update","args":{"id":"1","status":"done"}}],"done":true,"final":"Looks fine."}']); T.SET.vision = true; T.send("check the page"); await waitDone(s3);
   ok(s3.messages.some(m => m.images && m.images.length === 1 && /ACTION RESULTS/.test(m.content) && /attached as an image/.test(m.content)), "screenshots from artifact_interact are attached to the next model message");
   ok(s3.finished, "run with a visual check finishes");
+  T.newSession(); s3 = T.cur(); const C = {s: s3}; s3.runId = 1;
+  const v1 = await T.ACTIONS.artifact_create({id: "snake", title: "Snake Game", files: {"index.html": "<p>one</p>"}}, C);
+  await T.ACTIONS.artifact_patch({id: "snake", path: "index.html", find: "one", replace: "1"}, C);
+  ok(v1.version === 1 && s3.artifacts.snake.version === 1, "several edits in one request stay one version");
+  s3.runId = 2; const v2 = await T.ACTIONS.artifact_create({id: "snake-v2", title: "Snake Game v2", files: {"index.html": "<p>two</p>"}}, C);
+  ok(v2.id === "snake" && v2.version === 2 && s3.artifacts.snake.title === "Snake Game" && s3.artifacts.snake.history[0].files["index.html"] === "<p>1</p>" && Object.keys(s3.artifacts).length === 1, "a v2 title becomes the next version and keeps the old copy");
+  const v3 = await T.ACTIONS.artifact_create({id: "snake", title: "Snake Game", new: true, files: {"index.html": "<p>c</p>"}}, C);
+  ok(v3.id === "snake-2" && v3.version === 1 && s3.artifacts.snake.version === 2, "new:true makes a separate copy");
+  ok([["a.tsx", "react"], ["a.ts", "typescript"], ["a.py", "python"], ["a.mmd", "mermaid"]].every(x => window.OAArt.detect({files: {[x[0]]: ""}}) === x[1]), "language types are detected");
   await T.ACTIONS.agent_delete({id: ag.id}); ok(T.cur().agentId === "default", "deleting an agent resets threads");
   console.log("smoke ok (" + n + " checks)"); process.exit(0);
 }, 1200);
