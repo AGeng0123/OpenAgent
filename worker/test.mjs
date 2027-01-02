@@ -16,10 +16,13 @@ assert.equal((await call("/?u=" + encodeURIComponent("https://evil.com"))).statu
 const sql = new DatabaseSync(":memory:");
 const DB = {prepare(q) { let args = []; const run = m => { const st = sql.prepare(q); const named = /\?\d/.test(q) ? [Object.fromEntries(args.map((v, i) => ["?" + (i + 1), v]))] : args; return st[m](...named); };
   const o = {bind: (...a) => { args = a; return o; }, run: async () => ({meta: {changes: Number(run("run").changes)}}), all: async () => ({results: run("all")}), first: async () => run("get")}; return o; }};
-const me = "a".repeat(32), other = "b".repeat(32);
-const full = {...env, DB, KEY_SECRET: "k".repeat(32)};
-const post = (model, e, owner = other, extra = {}) => call("/chat/completions", {method: "POST", headers: {"x-oa-owner": owner}, body: JSON.stringify({model, messages: [{role: "user", content: "hi"}], ...extra})}, "https://a.test", e);
-const share = (b, e = full) => call("/shares", {method: "POST", headers: {"x-oa-owner": me}, body: JSON.stringify(b)}, "https://a.test", e);
+const me = "token-me", other = "token-other";
+const full = {...env, DB, KEY_SECRET: "k".repeat(32), SUPABASE_URL: "https://sb.test", SUPABASE_KEY: "pub"};
+const stub = globalThis.fetch;
+globalThis.fetch = async (u, o) => { if (!String(u).endsWith("/auth/v1/user")) return stub(u, o);
+  const id = {"Bearer token-me": "1", "Bearer token-other": "2"}[o.headers.Authorization]; return new Response(JSON.stringify(id ? {id} : {}), {status: id ? 200 : 401}); };
+const post = (model, e, owner = other, extra = {}) => call("/chat/completions", {method: "POST", headers: {"x-oa-auth": owner}, body: JSON.stringify({model, messages: [{role: "user", content: "hi"}], ...extra})}, "https://a.test", e);
+const share = (b, e = full) => call("/shares", {method: "POST", headers: {"x-oa-auth": me}, body: JSON.stringify(b)}, "https://a.test", e);
 
 assert.equal((await post("unorouter/x:free", {...env, UNOROUTER_API_KEY: "site"})).status, 200);
 assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer site");
@@ -28,7 +31,7 @@ assert.equal((await share({provider: "openrouter", key: "sk-or-1234567890abcdef"
 assert.equal((await share({provider: "evil", key: "sk-or-1234567890abcdef"})).status, 400);
 assert.equal((await share({provider: "openrouter", key: "sk-or-1234567890abcdef", filter: false, daily: 1})).status, 201);
 assert.ok(!JSON.stringify(sql.prepare("SELECT * FROM shares").all()).includes("1234567890"), "key is encrypted at rest");
-const listed = await (await call("/shares", {headers: {"x-oa-owner": me}}, "https://a.test", full)).text();
+const listed = await (await call("/shares", {headers: {"x-oa-auth": me}}, "https://a.test", full)).text();
 assert.ok(listed.includes("…cdef") && !listed.includes("1234567890"));
 assert.equal((await post("openrouter/a/b:free", full, other, {models: ["paid/x"], plugins: [1]})).status, 200);
 assert.equal(calls.at(-1)[1].headers.Authorization, "Bearer sk-or-1234567890abcdef");
@@ -46,4 +49,10 @@ assert.ok(inHours({from_h: 22, to_h: 6}, 23) && !inHours({from_h: 22, to_h: 6}, 
 assert.equal(limits({freeOnly: false, daily: 0}).daily, 50);
 assert.deepEqual(catalogRows("unorouter", {data: [{model_name: "b:free"}, {model_name: "x-embed:free"}, {model_name: "off", online: false}, {model_name: "p", input_price: 2, output_price: 4}]}).map(m => [m.id, m.free, m.in]), [["unorouter/b:free", true, 0], ["unorouter/p", false, 2]]);
 assert.equal((await call("/catalog", {}, "https://a.test", full)).status, 200);
+sql.exec("UPDATE shares SET filter=0, owner_at=0, daily=0; DELETE FROM usage");
+assert.equal((await post("openrouter/a/b:free", full, "")).status, 403, "signed out cannot use supporter keys");
+assert.equal((await post("openrouter/a/b:free", full, "forged")).status, 403, "bad token is signed out");
+assert.equal((await call("/shares", {headers: {"x-oa-auth": "forged"}}, "https://a.test", full)).status, 401);
+assert.equal((await post("openrouter/a/b:free", {...full, USER_DAILY: "1"})).status, 200);
+assert.equal((await post("openrouter/a/b:free", {...full, USER_DAILY: "1"})).status, 429, "per-user daily cap");
 console.log("worker tests passed");

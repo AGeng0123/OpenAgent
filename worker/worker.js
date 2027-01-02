@@ -8,7 +8,7 @@ import {catalog, shares, chat} from "./pool.js";
 
 const UPSTREAM = "https://www.freeai.com/api/v1/chat/completions";
 const MAX_BODY = 8 * 1024 * 1024;
-const FORWARD = ["content-type", "accept", "authorization", "notion-version", "x-oa-owner"];
+const FORWARD = ["content-type", "accept", "authorization", "notion-version", "x-oa-auth"];
 const PRIVATE = /^(localhost|.*\.localhost|.*\.local|.*\.internal|\d+\.\d+\.\d+\.\d+|\[.*\])$/i;
 
 export function allowedTarget(raw, hosts) {
@@ -34,7 +34,7 @@ export default {
     const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {...cors, "Content-Type": "application/json"}});
 
     const proxied = url.searchParams.has("u"), share = url.pathname.match(/\/shares(?:\/([\w-]+))?$/);
-    if (!proxied && req.method === "GET" && url.pathname.endsWith("/catalog")) return reply(await catalog(env));
+    if (!proxied && req.method === "GET" && url.pathname.endsWith("/catalog")) return reply(await catalog(env, req));
     if (!proxied && share) return reply(await shares(req, env, share[1]));
 
     if (req.method === "POST" && url.pathname.endsWith("/chat/completions")) {
@@ -48,7 +48,7 @@ export default {
     if (url.searchParams.has("u")) {
       const target = allowedTarget(url.searchParams.get("u"), String(env.PROXY_HOSTS || "").split(",").map(x => x.trim()).filter(Boolean));
       if (!target) return new Response("proxy target not allowed", {status: 403, headers: cors});
-      const headers = {}; FORWARD.filter(k => k !== "x-oa-owner").forEach(k => { const v = req.headers.get(k); if (v) headers[k] = v; });
+      const headers = {}; FORWARD.filter(k => k !== "x-oa-auth").forEach(k => { const v = req.headers.get(k); if (v) headers[k] = v; });
       const up = await fetch(target.toString(), {method: req.method, headers, redirect: "manual", body: /^(GET|HEAD)$/.test(req.method) ? undefined : req.body});
       if (up.status >= 300 && up.status < 400) return new Response("redirects are not followed", {status: 502, headers: cors});
       return reply(up);

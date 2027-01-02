@@ -2,7 +2,7 @@
 window.OAModels = function (X) {
   "use strict";
   const {SET, CFG, el, esc, toast, modal} = X;
-  const LS_KEYS = "openagent.keys", LS_OWNER = "openagent.owner";
+  const LS_KEYS = "openagent.keys", LS_SESSION = "openagent.session";
   const PRESETS = {openrouter: ["OpenRouter", "https://openrouter.ai/api/v1"], unorouter: ["UnoRouter", "https://api.unorouter.com/v1"], openai: ["OpenAI", "https://api.openai.com/v1"], groq: ["Groq", "https://api.groq.com/openai/v1"], gemini: ["Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"], mistral: ["Mistral", "https://api.mistral.ai/v1"], deepseek: ["DeepSeek", "https://api.deepseek.com/v1"], custom: ["Other (OpenAI-compatible)", ""]};
   const BUILTIN = [["auto/coding:free", "Best for code"], ["auto/reasoning:free", "Slower, thinks more"], ["auto/free", "General"], ["nemotron-3.5-lightning-free", ""], ["glyph-cluster", ""], ["beam-contributor", ""], ["flint-v1.1", ""]];
   const AUTO = "unorouter/auto";
@@ -18,17 +18,52 @@ window.OAModels = function (X) {
     if (SET.byok && !SET.model.startsWith("key:")) SET.model = "key:k1/" + SET.model;
     SET.byok = false; SET.byokKey = ""; X.saveSet();
   }
-  function owner(create) {
-    let t = localStorage.getItem(LS_OWNER) || "";
-    if (!t && create) { t = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, "0")).join(""); localStorage.setItem(LS_OWNER, t); }
-    return t;
+  // ---------- account (Supabase Auth over plain REST) ----------
+  const session = () => { try { return JSON.parse(localStorage.getItem(LS_SESSION)) || null; } catch (e) { return null; } };
+  function store(j) {
+    if (!j || !j.access_token) { localStorage.removeItem(LS_SESSION); return null; }
+    const s = {access: j.access_token, refresh: j.refresh_token, until: Date.now() + (+j.expires_in || 3600) * 1000, email: (j.user && j.user.email) || (session() || {}).email || ""};
+    localStorage.setItem(LS_SESSION, JSON.stringify(s)); loaded = 0; return s;
   }
-  const ownerHeader = () => (owner() ? {"X-OA-Owner": owner()} : {});
+  async function auth(path, body, token) {
+    const r = await fetch(api(CFG.supabaseUrl) + "/auth/v1/" + path, {method: "POST", headers: Object.assign({"Content-Type": "application/json", apikey: CFG.supabaseKey}, token ? {Authorization: "Bearer " + token} : {}), body: JSON.stringify(body || {}), signal: AbortSignal.timeout(15000)});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.msg || j.error_description || j.message || "HTTP " + r.status); e.status = r.status; throw e; }
+    return j;
+  }
+  // renews the token shortly before it runs out; one renewal at a time
+  let renewing = null;
+  function fresh() {
+    const s = session();
+    if (!s || s.until - Date.now() > 60000) return Promise.resolve();
+    renewing = renewing || auth("token?grant_type=refresh_token", {refresh_token: s.refresh}).then(store)
+      .catch(e => { if (e.status >= 400 && e.status < 500 && e.status !== 429) store(null); }).then(() => { renewing = null; });
+    return renewing;
+  }
+  const authHeader = () => (session() ? {"X-OA-Auth": session().access} : {});
+  async function signOut() { const s = session(); store(null); loaded = 0; if (s) await auth("logout", {}, s.access).catch(() => {}); }
+  function signIn(done) {
+    modal("Your account", '<div class="segc" data-mode><button type="button" class="on" data-v="in">Sign in</button><button type="button" data-v="up">Create account</button></div><label>Email</label><input name="email" type="email" autocomplete="email" autocapitalize="off"><label>Password</label><input name="password" type="password" autocomplete="current-password"><p class="muted">Needed to share a key or use keys that supporters share.</p>', o => {
+      const up = o.querySelector("[data-mode] .on").dataset.v === "up", email = val(o, "email"), password = o.querySelector('[name="password"]').value;
+      if (!email || password.length < 6) { toast("Enter your email and a password of 6+ characters", "warn"); return; }
+      const back = encodeURIComponent(location.origin + location.pathname);
+      auth(up ? "signup?redirect_to=" + back : "token?grant_type=password", {email, password}).then(j => {
+        if (!j.access_token) { toast("Check your email to confirm the account, then sign in"); return; }
+        store(j); toast("Signed in"); if (done) done();
+      }).catch(e => toast(e.message, "err"));
+    }, {label: "Continue"});
+  }
+  // an email confirmation link comes back with the tokens after the #
+  if (typeof location !== "undefined" && /(^#|&)access_token=/.test(location.hash || "")) {
+    const q = new URLSearchParams(location.hash.slice(1));
+    store({access_token: q.get("access_token"), refresh_token: q.get("refresh_token"), expires_in: q.get("expires_in")});
+    history.replaceState(null, "", location.pathname + location.search);
+  }
 
   // where a model id is sent, and with which key
   function route(id) {
     const m = /^key:([^/]+)\/(.+)$/.exec(id);
-    if (!m) return {model: id, own: false, url: api(CFG.baseUrl) + "/chat/completions", key: CFG.apiKey, headers: ownerHeader()};
+    if (!m) return {model: id, own: false, url: api(CFG.baseUrl) + "/chat/completions", key: CFG.apiKey, headers: authHeader()};
     const k = read().find(x => x.id === m[1]);
     if (!k) { const e = new Error("The key for this model was removed. Pick another model."); e.fatal = true; throw e; }
     return {model: m[2], own: true, url: api(k.base) + "/chat/completions", key: k.key, headers: {}};
@@ -40,7 +75,8 @@ window.OAModels = function (X) {
   async function load() {
     if (Date.now() - loaded < 600000) return false;
     try {
-      const r = await fetch(api(CFG.baseUrl) + "/catalog", {signal: AbortSignal.timeout(8000)});
+      await fresh();
+      const r = await fetch(api(CFG.baseUrl) + "/catalog", {headers: authHeader(), signal: AbortSignal.timeout(8000)});
       const j = r.ok ? await r.json() : null;
       if (!j || !j.models || !j.models.length) return false;
       cat = j; loaded = Date.now(); return true;
@@ -79,8 +115,9 @@ window.OAModels = function (X) {
     cat.models.forEach(m => {
       const name = m.id.slice(m.provider.length + 1), label = PRESETS[m.provider][0], own = keys.find(k => k.provider === m.provider);
       const usable = own || (m.free ? (cat.keys || {})[m.provider] : (cat.paid || {})[m.provider]);
-      out.push({id: own ? "key:" + own.id + "/" + name : m.id, name, provider: m.provider, free: m.free, tab: m.free ? "limited" : "paid", need: usable ? null : m.provider,
-        note: label + " · " + (m.free ? (own ? "your key" : limit(m)) : price(m) + (own ? " · your key" : usable ? " · supporter key, capped" : " · needs a key"))});
+      const signin = !usable && !session() && m.free && (cat.community || {})[m.provider];
+      out.push({id: own ? "key:" + own.id + "/" + name : m.id, name, provider: m.provider, free: m.free, tab: m.free ? "limited" : "paid", need: usable ? null : signin ? "signin" : m.provider,
+        note: label + " · " + (m.free ? (own ? "your key" : signin ? "Sign in to use supporter keys" : limit(m)) : price(m) + (own ? " · your key" : usable ? " · supporter key, capped" : " · needs a key"))});
     });
     if (SET.model && !out.some(r => r.id === SET.model)) out.push({id: SET.model, name: SET.model.replace(/^key:[^/]+\//, ""), tab: "mine", note: "Current"});
     return out;
@@ -111,7 +148,7 @@ window.OAModels = function (X) {
       fams.forEach(f => button(F, f === fam, f, "", () => { fam = f; paint(); L.scrollTop = 0; }));
       const show = inTab.filter(r => fam === "All" || family(r.name) === fam).slice(0, 200);
       show.forEach(r => button(L, r.id === SET.model, r.name, r.via ? r.via + " · " + r.note : r.note, () => {
-        if (r.need) { close(); addKey(r.need); return; }
+        if (r.need) { close(); if (r.need === "signin") signIn(open); else addKey(r.need); return; }
         SET.model = r.id; X.saveSet(); X.paintModel(); close();
       }));
       if (!show.length) L.innerHTML = '<p class="muted sm">' + (tab === "mine" ? "Add a key to see your models here." : "No models here yet.") + "</p>";
@@ -138,7 +175,8 @@ window.OAModels = function (X) {
     }, {label: "Add key"});
   }
   async function server(path, opts) {
-    const r = await fetch(api(CFG.baseUrl) + path, Object.assign({}, opts, {headers: {"Content-Type": "application/json", "X-OA-Owner": owner(true)}}));
+    await fresh();
+    const r = await fetch(api(CFG.baseUrl) + path, Object.assign({}, opts, {headers: Object.assign({"Content-Type": "application/json"}, authHeader())}));
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     return j;
@@ -146,6 +184,7 @@ window.OAModels = function (X) {
   const check = (n, title, desc, on) => '<label class="swrow prow"><span><b>' + title + "</b><small>" + desc + '</small></span><input type="checkbox" name="' + n + '"' + (on ? " checked" : "") + '><i class="swi"></i></label>';
   const num = (n, title, v, max) => "<label>" + title + '</label><input name="' + n + '" type="number" inputmode="numeric" min="0" max="' + max + '" value="' + v + '">';
   function shareKey(done) {
+    if (!session()) { signIn(() => shareKey(done)); return; }
     modal("Support OpenAgent", "<p>Share an OpenRouter or UnoRouter key so others can use models through it. It is stored encrypted on OpenAgent's server and is never shown again.</p><p class=\"muted\">Check your provider's terms first. OpenRouter's terms forbid transferring your access to others, and your account could be closed. Use a separate key with a spending limit.</p>" +
       '<label>Provider</label><select name="provider">' + options(["openrouter", "unorouter"]) + '</select><label>API key</label><input name="key" type="password" autocomplete="off">' +
       check("freeOnly", "Free models only", "Turn off to let others spend your credit (at most 200 requests a day).", true) +
@@ -164,16 +203,18 @@ window.OAModels = function (X) {
     const item = (title, sub, btns) => '<div class="prow"><span><b>' + esc(title) + "</b><small>" + esc(sub) + "</small></span>" + btns + "</div>";
     const btn = (a, id, t) => '<button class="btn ghost sm" data-' + a + '="' + esc(id) + '">' + t + "</button>";
     const keys = read(), again = () => renderKeys(box);
-    box.innerHTML = '<p class="muted">Your keys stay in this browser.</p>' + (keys.map(k => item(k.label, PRESETS[k.provider][0] + " · …" + k.key.slice(-4), btn("rm", k.id, "Remove"))).join("") || item("No keys yet", "Add one to use your provider's models.", "")) +
+    const me = session();
+    box.innerHTML = item(me ? "Signed in" : "Account", me ? me.email || "Your account" : "Sign in to share a key or use supporter keys.", '<button class="btn ghost sm" data-account>' + (me ? "Sign out" : "Sign in") + "</button>") + '<p class="muted">Your keys stay in this browser.</p>' + (keys.map(k => item(k.label, PRESETS[k.provider][0] + " · …" + k.key.slice(-4), btn("rm", k.id, "Remove"))).join("") || item("No keys yet", "Add one to use your provider's models.", "")) +
       '<div class="prow"><span><b>Add a key</b><small>You can add several, from different providers.</small></span><button class="btn sm" data-add>Add key</button></div>' +
       '<h3>Shared with OpenAgent</h3><div data-shares></div><div class="prow"><span><b>Support OpenAgent</b><small>Share an OpenRouter or UnoRouter key with limits you choose.</small></span><button class="btn sm" data-share>Share a key</button></div>';
     box.querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { write(read().filter(k => k.id !== b.dataset.rm)); delete mine[b.dataset.rm]; if (SET.model.startsWith("key:" + b.dataset.rm + "/")) { SET.model = CFG.model; X.saveSet(); X.paintModel(); } again(); });
+    box.querySelector("[data-account]").onclick = () => { if (me) signOut().then(again); else signIn(again); };
     box.querySelector("[data-add]").onclick = () => addKey(null, again);
     box.querySelector("[data-share]").onclick = () => shareKey(again);
     const list = box.querySelector("[data-shares]");
-    if (!owner()) { list.innerHTML = item("Nothing shared", "Keys you share from this browser are listed here.", ""); return; }
+    if (!me) { list.innerHTML = item("Sign in to see your shared keys", "They are tied to your account.", ""); return; }
     server("/shares").then(j => {
-      list.innerHTML = j.data.map(s => item(PRESETS[s.provider][0] + " " + s.hint + (s.paused ? " (paused)" : ""), (s.freeOnly ? "Free models only" : "Free and paid") + " · " + s.usedToday + " of " + (s.daily || "unlimited") + " used today" + (s.filter ? " · filtered" : "") + (s.expires ? " · until " + new Date(s.expires).toLocaleDateString() : ""), btn("pause", s.id, s.paused ? "Resume" : "Pause") + btn("del", s.id, "Delete"))).join("") || item("Nothing shared", "Keys you share from this browser are listed here.", "");
+      list.innerHTML = j.data.map(s => item(PRESETS[s.provider][0] + " " + s.hint + (s.paused ? " (paused)" : ""), (s.freeOnly ? "Free models only" : "Free and paid") + " · " + s.usedToday + " of " + (s.daily || "unlimited") + " used today" + (s.filter ? " · filtered" : "") + (s.expires ? " · until " + new Date(s.expires).toLocaleDateString() : ""), btn("pause", s.id, s.paused ? "Resume" : "Pause") + btn("del", s.id, "Delete"))).join("") || item("Nothing shared", "Keys you share are listed here.", "");
       const act = p => p.then(() => { loaded = 0; again(); }).catch(e => toast(e.message, "err"));
       list.querySelectorAll("[data-pause]").forEach(b => b.onclick = () => act(server("/shares/" + b.dataset.pause, {method: "PATCH", body: JSON.stringify({paused: b.textContent === "Pause"})})));
       list.querySelectorAll("[data-del]").forEach(b => b.onclick = () => act(server("/shares/" + b.dataset.del, {method: "DELETE"})));
@@ -181,5 +222,5 @@ window.OAModels = function (X) {
   }
   // free rate-limited models that can be reached right now, for auto-rotate
   const rotation = () => cat.models.filter(m => m.free && (cat.keys || {})[m.provider]).map(m => m.id);
-  return {open, route, load, rotation, renderKeys, family, rows};
+  return {open, route, fresh, signIn, signOut, load, rotation, renderKeys, family, rows};
 };

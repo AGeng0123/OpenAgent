@@ -16,7 +16,9 @@ The model picker has three columns: category (Suggested, Your models, Free unlim
 - **Site keys** (Worker secrets `UNOROUTER_API_KEY`, `OPENROUTER_API_KEY`, optional): serve free models only.
 - **Shared keys** ("Support OpenAgent"): off until the Worker has a D1 database bound as `DB` and a `KEY_SECRET` secret (see `worker/wrangler.toml`). Keys are encrypted at rest. Sharers choose free-only, priority, content filter, daily and per-minute limits, hours and expiry.
 
-Before enabling sharing, read the providers' terms. OpenRouter's forbid reselling or transferring access. Anyone who can fake the site's Origin header can also use shared keys within their limits.
+**Accounts** use Supabase Auth. Sharing a key, and using other people's, needs sign-in; each account gets `USER_DAILY` (default 100) supporter-key requests a day. Supabase's built-in email only reaches your own team, so either turn **Confirm email** off (Authentication > Sign In / Providers) or set up custom SMTP.
+
+Before enabling sharing, read the providers' terms. OpenRouter's forbid reselling or transferring access.
 
 ## Using it
 - **Modes**: tick any of Search, Research, Code, Build (none = Auto). Each active mode loads `skills/mode-*.md` into the instructions and its checklist is re-shown every turn; the agent must review the checklists once before it may finish.

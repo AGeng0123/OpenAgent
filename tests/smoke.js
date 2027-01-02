@@ -38,6 +38,9 @@ setTimeout(async () => {
   const to = T.M.route("key:k9/anthropic/claude"); ok(to.own && to.model === "anthropic/claude" && to.url === "https://openrouter.ai/api/v1/chat/completions" && to.key === "sk-x", "own key route");
   ok(!T.M.route("auto/free").own && T.M.family("anthropic/claude") === "Claude", "built-in route and family");
   ok(T.M.rows().some(r => r.tab === "limited" && r.id === "unorouter/qwen3-coder:free"), "limited tab");
+  ls["openagent.session"] = JSON.stringify({access: "tok", refresh: "r", until: Date.now() + 9e6, email: "a@b.c"});
+  ok(T.M.route("auto/free").headers["X-OA-Auth"] === "tok" && !T.M.route("key:k9/x").headers["X-OA-Auth"], "login token goes only to our server");
+  delete ls["openagent.session"];
   let gone = false; try { T.M.route("key:nope/x"); } catch (e) { gone = e.fatal; } ok(gone, "removed key is fatal"); delete ls["openagent.keys"];
   global.fetch = real; T.SET.model = "m"; T.setAgent && (s.projectId = pj.id); T.newSession({projectId: pj.id});
   s.artifacts.a1 = {id: "a1", title: "A", files: {"i.html": "hi"}, entry: "i.html", version: 1};

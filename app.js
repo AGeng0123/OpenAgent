@@ -85,11 +85,11 @@ const isBusy = (s, a) => s.running && a.lastRun === s.runId;
 const SKILLS = {index: [], text: {}, turn: "", modes: {}};
 const DEFAULT_TURN = "Before you reply: (1) read STEP and NOW and do that step. (2) If a new user message is listed, handle it and keep the current work going. (3) Check the last action results honestly; failures are failures. (4) Verify a step before marking it done with plan_update; add notes. (5) Update summary_set at milestones and remind_set for your future self. (6) Use plugin_help for plugin actions and memory_raw for details you no longer see. (7) Never claim work that no result confirms.";
 async function loadSkills() {
-  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=17"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
-  try { SKILLS.turn = await (await fetch("skills/turn.md?v=17")).text(); } catch (e) {}
+  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=18"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
+  try { SKILLS.turn = await (await fetch("skills/turn.md?v=18")).text(); } catch (e) {}
   try {
-    SKILLS.index = await (await fetch("skills/index.json?v=17")).json();
-    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=17")).text(); } catch (e) {} }));
+    SKILLS.index = await (await fetch("skills/index.json?v=18")).json();
+    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=18")).text(); } catch (e) {} }));
   } catch (e) { console.warn("skills", e); }
 }
 function skillParts(text) {
@@ -710,10 +710,10 @@ window.OpenAgent = {
   }
 };
 async function loadPlugins() {
-  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=17")).json()); } catch (e) { console.warn("details", e); }
+  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=18")).json()); } catch (e) { console.warn("details", e); }
   try {
     const list = await (await fetch("plugins/index.json")).json();
-    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=17"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
+    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=18"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
   } catch (e) { console.warn("plugins", e); }
 }
 
@@ -1164,7 +1164,7 @@ async function compact(s, r, tok) {
   let digest = s.digest || "";
   try {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 60000);
-    const to = M.route(await concreteModel(SET.model));
+    await M.fresh(); const to = M.route(await concreteModel(SET.model));
     const res = await fetch(to.url, {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + to.key, ...to.headers},
       body: JSON.stringify({model: to.model, temperature: 0.1, messages: [{role: "system", content: "You condense an AI agent's working log into a short factual digest. Plain text, at most 220 words. Keep exact identifiers (artifact ids, file names, step ids, URLs, numbers). Cover: the goal, what has been done, key results, what failed and why, what remains. No preamble."}, {role: "user", content: (digest ? "PREVIOUS DIGEST:\n" + digest + "\n\n" : "") + "NEW LOG TO FOLD IN:\n" + logTxt}]})});
     clearTimeout(t);
@@ -1248,6 +1248,7 @@ async function callModel(s, r, tok) {
       if (auto && cooling[model] > Date.now()) { setPhase(s, "All free models are busy, waiting…"); clearTimeout(timer); await sleep(cooling[model] - Date.now(), r, tok); if (tok !== r.token) return null; bump(); }
       if (auto) autoUsed = model;
       const body = {model: to.model, messages: msgs}; if (temp != null) body.temperature = temp; if (jsonMode) body.response_format = {type: "json_object"}; if (SET.stream) body.stream = true;
+      await M.fresh(); to.headers = M.route(chosen === UNO_AUTO ? model : chosen).headers;
       const res = await fetch(to.url, {method: "POST", signal: ctl.signal, headers: {"Content-Type": "application/json", "Authorization": "Bearer " + to.key, ...to.headers}, body: JSON.stringify(body)});
       setPhase(s, "Waiting for model…");
       if (!res.ok) {
