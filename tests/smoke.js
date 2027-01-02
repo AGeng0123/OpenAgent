@@ -56,6 +56,7 @@ setTimeout(async () => {
   ok(T.parseReply('```json\n{"thought":"x","actions":[{"action":"now","args":{}},],"done":false,}\n```').actions.length === 1, "repairs fences and trailing commas");
   ok(T.parseReply('{"thought":"a\nb","actions":[],"done":true,"final":"hi').final === "hi", "repairs truncated JSON and raw newlines");
   ok(T.parseReply("just prose") === null, "prose is not JSON");
+  const fa = T.parseReply('{"actions":[{"action":"final","args":{"answer":"Hi"}}]}'); ok(fa.done && fa.final === "Hi" && !fa.actions.length, "final sent as an action is the answer");
   T.PLUGINS.fk = {id: "fk", description: "x", auth: [], actions: {get: {description: "d", args: {q: ""}, async run(a) { return "r" + a.q; }}}};
   const P2 = {actions: [{action: "fk.get", args: {q: 1}}, {action: "fk.get", args: {q: 2}}, {action: "fk.get", args: {q: 1}}, {action: "fk.get", args: {q: 1}}], results: []}; s.pending = P2; s.sigs = [];
   await T.runActions(s, r, r.token); ok(P2.results.length === 4 && P2.results[1].ok && P2.results[0].ok && P2.results[2].ok && !P2.results[3].ok, "parallel reads; third identical call blocked");

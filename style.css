@@ -574,3 +574,32 @@ button{transition:background .15s,color .15s,transform .08s}button:active:not(:d
 .pkc button.on,.pkc button:hover{background:var(--soft)}.pkc button.on span{font-weight:600}.pkc p{padding:0 10px}
 .picker .mf{flex-wrap:wrap;padding:12px}
 @media(max-width:600px){.modal.picker{height:88%}.pk3{grid-template-columns:90px 84px minmax(0,1fr)}.pkc{padding:4px}.pkc button{padding:8px 5px;font-size:12.5px}.pkc button small{font-size:11.5px}}
+
+/* clearer hierarchy: one row of controls, labelled menus, threads first */
+.crow{flex-wrap:nowrap;justify-content:flex-start;gap:4px}.cr{margin-left:auto;min-width:0}
+#btnPlus{flex:none;margin-left:-6px}
+#modebtn{flex:none;max-width:46%}#modebtn.set{background:var(--acc-soft);color:var(--acc)}
+.cr .chipbtn{min-width:0;max-width:160px}
+.menu-pop.modes{display:block;position:absolute;left:8px;right:auto;bottom:48px;width:290px;max-width:calc(100% - 16px);max-height:min(340px,55vh);margin:0;overflow:auto}
+.menu-pop.modes button{display:flex;align-items:center;gap:10px;width:100%;height:auto;padding:8px 10px;border-radius:8px;white-space:normal;text-align:left;color:var(--fg);font-weight:400;box-shadow:none}
+.menu-pop.modes button span,.menu-pop.modes button:not([aria-checked=true]) span{display:block;flex:1;min-width:0}
+.menu-pop.modes b{display:block;font-size:14px}.menu-pop.modes small{display:block;color:var(--muted);font-size:12px}
+.menu-pop.modes button[aria-checked=true]{background:var(--acc-soft);box-shadow:none}.menu-pop.modes button[aria-checked=true]::after{content:"✓";color:var(--acc);font-weight:700}
+.ttlbtn{display:flex;align-items:center;gap:4px;min-width:0;border-radius:8px;padding-right:4px}.ttlbtn:hover{background:var(--soft)}.ttlbtn .ic{transform:rotate(90deg);color:var(--muted)}
+.crumb{flex:0 1 auto}.ttl{max-width:min(44vw,420px)}.pill[data-s=idle]{display:none}
+@media(min-width:821px){body.l-open #btnNew{display:none}}
+.left .lscroll{flex:1}.left .menu{border-top:1px solid var(--line);margin:8px 0 0;padding-top:6px}
+.lsearch{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 12px;margin-top:6px;color:var(--fg2);font-size:14px;text-align:left}.lsearch:hover{background:var(--soft2)}.lsearch .ic{color:var(--muted)}
+.tabs button .ic,body:not(.wide) .tabs button .ic{display:none!important}
+.tabs button span,.tabs button:not(.on) span:not(.ic),body:not(.wide) .tabs button span:not(.ic){display:inline}
+.tabs button,body:not(.wide) .tabs button{flex:1 0 auto;padding:0 8px;font-size:12.5px}.tabs{overflow-x:auto}
+.cgrp h3{margin:18px 0 8px}#cfind{margin:6px 0 0}
+.pgin h3{margin-top:22px}
+.phead,.pgin>.head,.h1row{flex-wrap:wrap}
+@media(max-width:600px){.pkc[data-c=tab] button,.pkc[data-c=fam] button{overflow-wrap:normal}}
+/* phone fit */
+.pghead{flex-wrap:wrap}
+.clist .crow2 .ctx{min-width:0}
+@media (max-width:560px){.clist .crow2{flex-wrap:wrap}.clist .crow2 .ctx{flex:1 1 55%}.clist .crow2 .cst.off{display:none}.seg{display:flex}.seg button{flex:1;justify-content:center}}
+@media (hover:none){kbd{display:none}}
+body.paged #btnRight{display:none}
