@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>OpenAgent</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%230f6e6e%27/%3E%3Cpath d=%27M16 6l2.6 7.4L26 16l-7.4 2.6L16 26l-2.6-7.4L6 16l7.4-2.6z%27 fill=%27white%27/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=18">
+<link rel="stylesheet" href="style.css?v=19">
 </head>
 <body>
 <div class="app">
@@ -16,26 +16,26 @@
   <aside id="left" class="side left">
     <div class="lh">
       <div class="logo"><span class="mark"><i data-i="spark" data-s="15"></i></span><span class="wordmark">OpenAgent</span></div>
-      <div class="lbtns"><button id="btnSearch" class="ib" title="Search (⌘K)" aria-label="Search"><i data-i="search"></i></button><button id="btnLeftClose" class="ib" title="Close sidebar" aria-label="Close sidebar"><i data-i="left"></i></button></div>
+      <div class="lbtns"><button id="btnLeftClose" class="ib" title="Close sidebar" aria-label="Close sidebar"><i data-i="left"></i></button></div>
     </div>
     <button id="btnReset" class="newtask"><i data-i="plus" data-s="17"></i><span>New thread</span><kbd>⌘⇧O</kbd></button>
+    <button id="btnSearch" class="lsearch" title="Search (⌘K)"><i data-i="search" data-s="16"></i><span>Search</span></button>
+    <div class="lscroll"><div class="sechd"><button id="btnProjects" class="sec2">Projects</button><button id="btnNewProj" class="ib sm" title="New project" aria-label="New project"><i data-i="plus" data-s="16"></i></button></div><div id="plist"></div><div class="sechd"><span class="sec2 plain">Threads</span></div><div id="slist"></div></div>
     <nav class="menu">
       <button id="btnAgents"><i data-i="bot"></i><span>Agents</span></button>
       <button id="btnPlugins"><i data-i="plug"></i><span>Connectors</span></button>
-      <button id="btnExport"><i data-i="download"></i><span>Export thread</span></button>
       <button id="btnSettings"><i data-i="sliders"></i><span>Settings</span></button>
     </nav>
-    <div class="lscroll"><div class="sechd"><button id="btnProjects" class="sec2">Projects</button><button id="btnNewProj" class="ib sm" title="New project" aria-label="New project"><i data-i="plus" data-s="16"></i></button></div><div id="plist"></div><div class="sechd"><span class="sec2 plain">Threads</span></div><div id="slist"></div></div>
   </aside>
 
   <section class="center">
     <header class="top">
-      <button id="btnLeft" class="ib" title="Open sidebar" aria-label="Open sidebar"><i data-i="left"></i></button><button id="btnSearchTop" class="ib" title="Search (⌘K)" aria-label="Search"><i data-i="search"></i></button>
-      <div class="crumb"><button id="ttl" class="ttl" title="Rename thread">New thread</button><span id="status" class="pill" data-s="idle">Ready</span></div>
+      <button id="btnLeft" class="ib" title="Open sidebar" aria-label="Open sidebar"><i data-i="menu"></i></button>
+      <div class="crumb"><button id="ttl" class="ttlbtn" title="Rename, export or delete"><span id="ttltext" class="ttl">New thread</span><i data-i="chev" data-s="13"></i></button><span id="status" class="pill" data-s="idle">Ready</span></div>
       <div class="chips"><button id="agentChip" class="chip2"></button><button id="projChip" class="chip2"></button></div>
       <div class="grow"></div>
       <button id="btnResume" class="btn hidden"><i data-i="play" data-s="13"></i><span>Resume</span></button>
-      <button id="btnTheme" class="ib" title="Toggle theme" aria-label="Toggle theme"><i data-i="moon"></i></button>
+      <button id="btnNew" class="ib" title="New thread" aria-label="New thread"><i data-i="edit"></i></button>
       <button id="btnRight" class="ib" title="Workspace (⌘.)" aria-label="Workspace"><i data-i="right"></i><span id="dotR" class="dotbadge hidden"></span></button>
     </header>
     <button id="strip" class="strip hidden" title="Open plan">
@@ -56,18 +56,19 @@
         <div id="composer" class="composer">
           <div id="slash" class="menu-pop hidden" role="listbox"></div>
           <div id="tray" class="tray hidden"></div>
-          <textarea id="input" rows="1" placeholder="Ask anything. Type / for commands" enterkeyhint="send" autocapitalize="sentences" aria-label="Message"></textarea>
+          <textarea id="input" rows="1" placeholder="Ask anything" enterkeyhint="send" autocapitalize="sentences" aria-label="Message"></textarea>
+          <div id="modes" class="menu-pop modes hidden" role="group" aria-label="Modes (pick any; Auto means none)">
+              <button data-mode="auto" role="radio"><i data-i="spark" data-s="16"></i><span><b>Auto</b><small>The agent decides how to work</small></span></button>
+              <button data-mode="search" role="radio"><i data-i="globe" data-s="16"></i><span><b>Search</b><small>Quick answer with sources</small></span></button>
+              <button data-mode="research" role="radio"><i data-i="doc" data-s="16"></i><span><b>Research</b><small>Several searches, then a report</small></span></button>
+              <button data-mode="code" role="radio"><i data-i="code" data-s="16"></i><span><b>Code</b><small>Work on a repository</small></span></button>
+              <button data-mode="build" role="radio"><i data-i="box" data-s="16"></i><span><b>Build</b><small>Make an app or document</small></span></button>
+          </div>
           <div class="crow">
-            <div id="modes" class="modes" role="group" aria-label="Modes (pick any; Auto means none)">
-              <button data-mode="auto" role="radio" title="Let the agent decide"><i data-i="spark" data-s="14"></i><span>Auto</span></button>
-              <button data-mode="search" role="radio" title="Quick answer with sources (combine with other modes)"><i data-i="globe" data-s="14"></i><span>Search</span></button>
-              <button data-mode="research" role="radio" title="Several searches, then a report (combine with other modes)"><i data-i="doc" data-s="14"></i><span>Research</span></button>
-              <button data-mode="code" role="radio" title="Work on a repository (combine with other modes)"><i data-i="code" data-s="14"></i><span>Code</span></button>
-              <button data-mode="build" role="radio" title="Make an app or document (combine with other modes)"><i data-i="box" data-s="14"></i><span>Build</span></button>
-            </div>
+            <button id="btnPlus" class="ib sm" title="Add files, agent, project or tools" aria-label="Add"><i data-i="plus" data-s="19"></i></button>
+            <button id="modebtn" class="chipbtn" title="How the agent works" aria-haspopup="true"><span id="modename">Auto</span><i data-i="chev" data-s="13"></i></button>
             <div class="cr">
               <button id="modelchip" class="chipbtn" title="Choose model"><span id="modelname">model</span><i data-i="chev" data-s="13"></i></button>
-              <button id="btnAttach" class="ib sm" title="Attach files or images" aria-label="Attach"><i data-i="clip" data-s="18"></i></button>
               <button id="btnMic" class="ib sm hidden" title="Dictate" aria-label="Dictate"><i data-i="mic" data-s="18"></i></button>
               <button id="btnSend" class="send idle" title="Send" aria-label="Send"><i data-i="up" data-s="18"></i></button>
             </div>
@@ -112,11 +113,11 @@
   </aside>
   <div id="toasts" class="toasts"></div>
 </div>
-<script src="config.js?v=18"></script>
-<script src="icons.js?v=18"></script>
-<script src="artifacts.js?v=18"></script>
-<script src="repo.js?v=18"></script>
-<script src="models.js?v=18"></script>
-<script src="app.js?v=18"></script>
+<script src="config.js?v=19"></script>
+<script src="icons.js?v=19"></script>
+<script src="artifacts.js?v=19"></script>
+<script src="repo.js?v=19"></script>
+<script src="models.js?v=19"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

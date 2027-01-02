@@ -6,6 +6,7 @@ window.OAModels = function (X) {
   const PRESETS = {openrouter: ["OpenRouter", "https://openrouter.ai/api/v1"], unorouter: ["UnoRouter", "https://api.unorouter.com/v1"], openai: ["OpenAI", "https://api.openai.com/v1"], groq: ["Groq", "https://api.groq.com/openai/v1"], gemini: ["Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"], mistral: ["Mistral", "https://api.mistral.ai/v1"], deepseek: ["DeepSeek", "https://api.deepseek.com/v1"], custom: ["Other (OpenAI-compatible)", ""]};
   const BUILTIN = [["auto/coding:free", "Best for code"], ["auto/reasoning:free", "Slower, thinks more"], ["auto/free", "General"], ["nemotron-3.5-lightning-free", ""], ["glyph-cluster", ""], ["beam-contributor", ""], ["flint-v1.1", ""]];
   const AUTO = "unorouter/auto";
+  const NAMES = {"auto/coding:free": "Auto · Code", "auto/reasoning:free": "Auto · Reasoning", "auto/free": "Auto · General"};
   const FAMILIES = [["Claude", /claude|anthropic/i], ["GPT", /gpt|openai\/|\/o\d/i], ["Gemini", /gemini|gemma/i], ["Qwen", /qwen/i], ["Llama", /llama/i], ["DeepSeek", /deepseek/i], ["GLM", /glm|z-ai/i], ["Kimi", /kimi|moonshot/i], ["Mistral", /mistral|mixtral|codestral|devstral/i], ["Grok", /grok/i], ["Nemotron", /nemotron/i], ["Auto", /(^|\/)auto\b/i]];
   const family = id => (FAMILIES.find(f => f[1].test(id)) || ["Other"])[0];
   const api = base => String(base).replace(/\/$/, "");
@@ -110,8 +111,8 @@ window.OAModels = function (X) {
         out.push({id: "key:" + k.id + "/" + m.id, name: m.id, tab: "mine", via: k.label, note: free ? "Your key · free, provider limits" : p && p.prompt >= 0 ? "Your key · " + price({in: p.prompt * 1e6, out: p.completion * 1e6}) : "Your key · provider pricing"});
       });
     });
-    BUILTIN.forEach(b => out.push({id: b[0], name: b[0], tab: "unlimited", note: "Built in · no published limit" + (b[1] ? " · " + b[1] : "")}));
-    out.push({id: AUTO, name: "auto-rotate free", tab: "limited", note: "Switches model when one is busy"});
+    BUILTIN.forEach(b => out.push({id: b[0], name: NAMES[b[0]] || b[0], tab: "unlimited", note: "Built in · no published limit" + (b[1] ? " · " + b[1] : "")}));
+    out.push({id: AUTO, name: "Auto-rotate", tab: "limited", note: "Switches model when one is busy"});
     cat.models.forEach(m => {
       const name = m.id.slice(m.provider.length + 1), label = PRESETS[m.provider][0], own = keys.find(k => k.provider === m.provider);
       const usable = own || (m.free ? (cat.keys || {})[m.provider] : (cat.paid || {})[m.provider]);
@@ -133,7 +134,7 @@ window.OAModels = function (X) {
   const TABS = [["suggested", "Suggested"], ["mine", "Your models"], ["unlimited", "Free unlimited"], ["limited", "Limited"], ["paid", "Paid"]];
   function open() {
     if (document.querySelector(".picker")) return;
-    const o = el("div", "overlay", '<div class="modal picker" role="dialog" aria-label="Choose a model"><div class="pkh"><input placeholder="Search models" aria-label="Search models"><button class="ib" data-x aria-label="Close">' + X.I("x", 18) + '</button></div><div class="pk3"><div class="pkc" data-c="tab"></div><div class="pkc" data-c="fam"></div><div class="pkc" data-c="list"></div></div><div class="mf"><button class="btn ghost" data-add>Add your key</button><button class="btn" data-share>Support OpenAgent</button></div></div>');
+    const o = el("div", "overlay", '<div class="modal picker" role="dialog" aria-label="Choose a model"><div class="pkh"><input placeholder="Search models" aria-label="Search models"><button class="ib" data-x aria-label="Close">' + X.I("x", 18) + '</button></div><div class="pk3"><div class="pkc" data-c="tab"></div><div class="pkc" data-c="fam"></div><div class="pkc" data-c="list"></div></div><div class="mf"><button class="btn ghost" data-add>Add your key</button><button class="btn ghost" data-share>Support OpenAgent</button></div></div>');
     const q = o.querySelector("input"), col = c => o.querySelector('[data-c="' + c + '"]');
     let tab = "suggested", fam = "All";
     const close = () => { o.remove(); document.removeEventListener("keydown", esckey); }, esckey = e => { if (e.key === "Escape") close(); };

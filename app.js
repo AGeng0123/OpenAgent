@@ -85,11 +85,11 @@ const isBusy = (s, a) => s.running && a.lastRun === s.runId;
 const SKILLS = {index: [], text: {}, turn: "", modes: {}};
 const DEFAULT_TURN = "Before you reply: (1) read STEP and NOW and do that step. (2) If a new user message is listed, handle it and keep the current work going. (3) Check the last action results honestly; failures are failures. (4) Verify a step before marking it done with plan_update; add notes. (5) Update summary_set at milestones and remind_set for your future self. (6) Use plugin_help for plugin actions and memory_raw for details you no longer see. (7) Never claim work that no result confirms.";
 async function loadSkills() {
-  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=18"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
-  try { SKILLS.turn = await (await fetch("skills/turn.md?v=18")).text(); } catch (e) {}
+  await Promise.all(["search", "research", "code", "build"].map(async m => { try { const r = await fetch("skills/mode-" + m + ".md?v=19"); if (r.ok) SKILLS.modes[m] = await r.text(); } catch (e) {} }));
+  try { SKILLS.turn = await (await fetch("skills/turn.md?v=19")).text(); } catch (e) {}
   try {
-    SKILLS.index = await (await fetch("skills/index.json?v=18")).json();
-    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=18")).text(); } catch (e) {} }));
+    SKILLS.index = await (await fetch("skills/index.json?v=19")).json();
+    await Promise.all(SKILLS.index.map(async k => { try { SKILLS.text[k.name] = await (await fetch("skills/" + k.name + ".md?v=19")).text(); } catch (e) {} }));
   } catch (e) { console.warn("skills", e); }
 }
 function skillParts(text) {
@@ -335,7 +335,7 @@ function updateSend() {
 }
 function paint() {
   const s = cur();
-  $("ttl").textContent = s.title; document.title = (s.title && s.title !== "New thread" ? s.title + " · " : "") + "OpenAgent"; paintPill(); renderStrip(s);
+  $("ttltext").textContent = s.title; document.title = (s.title && s.title !== "New thread" ? s.title + " · " : "") + "OpenAgent"; paintPill(); renderStrip(s);
   $("btnResume").classList.toggle("hidden", s.running || s.finished || !s.messages.length);
   $("main").classList.toggle("chatting", s.ui.length > 0 || s.running);
   updateSend(); paintLive(); updateBusyIn(document, s); paintChips();
@@ -360,11 +360,11 @@ function renderSessions() {
 // ---------- modes, models, commands, palette ----------
 function saveFile(name, blob) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 const modesOn = () => (SET.modes || []).filter(m => m !== "auto" && MODES[m]);
-function paintModes() { const on = modesOn(); document.querySelectorAll("#modes button").forEach(b => { const m = b.dataset.mode, v = m === "auto" ? !on.length : on.indexOf(m) >= 0; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(v)); }); }
+function paintModes() { const on = modesOn(); $("modename").textContent = on.length ? on.map(m => m[0].toUpperCase() + m.slice(1)).join(" + ") : "Auto"; $("modebtn").classList.toggle("set", on.length > 0); document.querySelectorAll("#modes button").forEach(b => { const m = b.dataset.mode, v = m === "auto" ? !on.length : on.indexOf(m) >= 0; b.setAttribute("role", "checkbox"); b.setAttribute("aria-checked", String(v)); }); }
 function setMode(m) { SET.modes = m === "auto" || !MODES[m] ? [] : [m]; SET.mode = SET.modes[0] || "auto"; saveSet(); paintModes(); }
 function toggleMode(m) { if (m === "auto" || !MODES[m]) return setMode("auto"); const on = modesOn(), i = on.indexOf(m); if (i >= 0) on.splice(i, 1); else on.push(m); SET.modes = on; SET.mode = on[0] || "auto"; saveSet(); paintModes(); }
 // ---------- models: picker, keys and sharing live in models.js ----------
-const M = window.OAModels({SET, CFG, el, esc, toast: (a, b) => toast(a, b), modal: (a, b, c, d) => modal(a, b, c, d), I, saveSet, paintModel: () => paintModel()});
+const M = window.OAModels({SET, CFG, el, esc, toast: (a, b) => toast(a, b), modal: (a, b, c, d) => modal(a, b, c, d), I, saveSet, paintModel: () => { paintModel(); if (/^#\/settings/.test(location.hash)) route(); }});
 const UNO_AUTO = "unorouter/auto";
 const cooling = {};
 // Stronger coding and agent families first; anything unknown goes last.
@@ -379,12 +379,13 @@ const cool = (id, secs) => { cooling[id] = Date.now() + secs * 1000; };
 const retrySecs = res => { const n = parseInt(res.headers.get("retry-after"), 10); return n > 0 ? Math.min(n, 3600) : 60; };
 async function concreteModel(id) { if (id !== UNO_AUTO) return id; await M.load(); return pickAuto(); }
 const external = id => /^(key:|openrouter\/|unorouter\/)/.test(id);
-function paintModel() { $("modelname").textContent = SET.model === UNO_AUTO ? "auto-rotate" : SET.model.replace(/^key:[^/]+\//, "").replace(/^(auto|unorouter|openrouter)\//, "").replace(/:free$/, ""); $("modelchip").title = "Model: " + SET.model; }
+const NICE = {"auto/coding:free": "Auto · Code", "auto/reasoning:free": "Auto · Reasoning", "auto/free": "Auto · General", "unorouter/auto": "Auto-rotate"};
+function paintModel() { $("modelname").textContent = NICE[SET.model] || SET.model.replace(/^key:[^/]+\//, "").replace(/:free$/, "").split("/").pop(); $("modelchip").title = "Model: " + SET.model; }
 const COMMANDS = [
   ["/search", "Toggle search mode", () => toggleMode("search")], ["/research", "Toggle research mode", () => toggleMode("research")],
   ["/code", "Toggle code mode", () => toggleMode("code")], ["/build", "Toggle build mode", () => toggleMode("build")], ["/auto", "Let the agent decide", () => setMode("auto")],
   ["/new", "New thread", () => newSession()], ["/projects", "Open projects", () => nav("/projects")], ["/agents", "Open agents", () => nav("/agents")], ["/connectors", "Turn connectors on or off", () => openPlugins()], ["/settings", "Settings", () => openSettings()],
-  ["/export", "Download this thread", () => exportLog()], ["/theme", "Switch light and dark", () => $("btnTheme").click()]
+  ["/export", "Download this thread", () => exportLog()], ["/theme", "Switch light and dark", () => toggleTheme()]
 ];
 let slashAt = 0;
 function slashMatches() { const v = $("input").value; return /^\/[a-z]*$/i.test(v) ? COMMANDS.filter(c => c[0].startsWith(v.toLowerCase())) : []; }
@@ -461,7 +462,7 @@ function deleteSession(id) {
   syncAwake();
 }
 function setLeft(open) { document.body.classList.toggle("l-open", open); }
-function setRight(open) { UI.right = open; document.body.classList.toggle("r-open", open); if (open) { $("dotR").classList.add("hidden"); if (window.innerWidth < 1320) setLeft(false); } renderRight(); }
+function setRight(open) { if (open && !UI.right) UI.leftWas = document.body.classList.contains("l-open"); if (!open && UI.right && UI.leftWas && window.innerWidth > 820) { setLeft(true); UI.leftWas = false; } UI.right = open; document.body.classList.toggle("r-open", open); if (open) { $("dotR").classList.add("hidden"); if (window.innerWidth < 1320) setLeft(false); } renderRight(); }
 function ping() { if (!UI.right) $("dotR").classList.remove("hidden"); }
 function openArtifact(id) {
   UI.tab = "art"; UI.art = id; UI.vtab = "preview"; UI.file = null; UI.entry = null; UI.entryFor = id; UI.rendered = "";
@@ -710,10 +711,10 @@ window.OpenAgent = {
   }
 };
 async function loadPlugins() {
-  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=18")).json()); } catch (e) { console.warn("details", e); }
+  try { Object.assign(CONN, await (await fetch("plugins/details.json?v=19")).json()); } catch (e) { console.warn("details", e); }
   try {
     const list = await (await fetch("plugins/index.json")).json();
-    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=18"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
+    await Promise.all(list.map(f => new Promise(res => { const sc = document.createElement("script"); sc.src = "plugins/" + f + "?v=19"; sc.onload = res; sc.onerror = () => { console.warn("plugin failed", f); res(); }; document.head.appendChild(sc); })));
   } catch (e) { console.warn("plugins", e); }
 }
 
@@ -1151,6 +1152,9 @@ function normalizeReply(o) {
     if (typeof args === "string") { try { args = JSON.parse(args); } catch (e) { args = {}; } }
     return {action: a.action || a.name || a.tool, args};
   }).filter(a => a && a.action);
+  // models often send the answer as an action ("final", "answer"); treat it as the answer instead of an unknown tool
+  const end = /^(final|final_answer|final\.answer|answer|respond|reply|finish|done)$/i, last = (o.actions || []).find(a => end.test(a.action) && !ACTIONS[a.action]);
+  if (last) { const g = last.args || {}, text = g.answer || g.final || g.text || g.content || g.message || g.response; if (text && !o.final) o.final = String(text); o.done = true; o.actions = o.actions.filter(a => !end.test(a.action) || ACTIONS[a.action]); }
   return o;
 }
 async function compact(s, r, tok) {
@@ -1371,6 +1375,7 @@ async function loop(s, resumed) {
     let n = 0, bad = 0;
     while (tok === r.token && s.running) {
       if (!s.pending) {
+        if ((s.fails || 0) >= 8) { s.fails = 0; addUi(s, {cls: "step", kind: "note", text: "Stopped after 8 failed actions in a row. Try another model, then press Resume."}); s.running = false; break; }
         if (SET.maxSteps > 0 && n++ >= SET.maxSteps) { addUi(s, {cls: "step", kind: "note", text: "Reached the max steps limit (" + SET.maxSteps + "). Press Resume to continue."}); s.running = false; break; }
         await compact(s, r, tok); if (tok !== r.token) break;
         const text = await callModel(s, r, tok); if (text == null) break;
@@ -1505,33 +1510,37 @@ function modal(title, body, onSave, opts) {
 }
 // ---------- pages (hash routes: #/connectors, #/connectors/<id>, #/settings/<section>) ----------
 const nav = path => { if (location.hash === "#" + path) route(); else location.hash = path; };
-const openSettings = () => nav("/settings/model"), openPlugins = () => nav("/connectors");
+const openSettings = () => nav("/settings/general"), openPlugins = () => nav("/connectors");
 const SECTIONS = [
-  {id: "model", title: "Model", icon: "spark", fields: [
-    {k: "model", t: "text", label: "Model ID", desc: "The model used for every step."},
-    {k: "plannerModel", t: "text", label: "Planning model", desc: "Used for the first turn and after repeated failures. Leave blank to turn off."},
-    {k: "tempMode", t: "seg", label: "Temperature", desc: "Default sends nothing and uses the model's own setting. Fixed uses the value below. Dynamic lowers it while acting and raises it when planning, writing, or stuck.", opts: ["default", "fixed", "dynamic"]},
-    {k: "temp", t: "num", label: "Fixed temperature", desc: "Used only in fixed mode. Leave blank for the model default.", nullable: true, step: 0.1, min: 0, max: 2},
-    {k: "stream", t: "bool", label: "Stream responses", desc: "Shows the agent's thinking and answer as it is written."},
+  {id: "general", title: "General", icon: "sliders", fields: [
+    {k: "model", t: "model", label: "Model", desc: "Which AI answers you."},
+    {k: "theme", t: "seg", label: "Theme", desc: "Light, dark, or follow your device.", opts: ["light", "dark", "auto"]},
+    {k: "approve", t: "bool", label: "Ask before changing things", desc: "Confirm commits, pull requests, posts and other writes."},
+    {k: "autoOpen", t: "bool", label: "Show results automatically", desc: "Opens the workspace when the agent builds something (wide screens)."}]},
+  {id: "provider", title: "Account and keys", icon: "plug", custom: true},
+  {id: "advanced", title: "Advanced", icon: "gauge", fields: [
+    {t: "head", label: "Model behaviour"},
+    {k: "plannerModel", t: "text", label: "Planning model", desc: "Model ID used to plan and to recover from failures. Leave blank to turn off."},
+    {k: "tempMode", t: "seg", label: "Temperature", desc: "Default uses the model's own. Fixed uses the value below. Dynamic adjusts while working.", opts: ["default", "fixed", "dynamic"]},
+    {k: "temp", t: "num", label: "Fixed temperature", desc: "Only used when Temperature is Fixed.", nullable: true, step: 0.1, min: 0, max: 2},
+    {k: "stream", t: "bool", label: "Stream responses", desc: "Shows the answer as it is written."},
     {k: "vision", t: "bool", label: "Send images to the model", desc: "Turns itself off if the model rejects images."},
-    {k: "jsonMode", t: "bool", label: "Request JSON replies", desc: "Cleaner replies when the model supports it. Turns itself off if rejected."}]},
-  {id: "provider", title: "Keys", icon: "plug", custom: true},
-  {id: "agent", title: "Agent", icon: "gauge", fields: [
+    {k: "jsonMode", t: "bool", label: "Request JSON replies", desc: "Turns itself off if the model rejects it."},
+    {t: "head", label: "Limits"},
     {k: "maxSteps", t: "num", label: "Max steps per run", desc: "0 means no limit.", min: 0},
-    {k: "stepDelay", t: "num", label: "Step delay (ms)", desc: "Pause between steps.", min: 0},
+    {k: "stepDelay", t: "num", label: "Pause between steps (ms)", desc: "Raise it if you hit rate limits.", min: 0},
     {k: "maxCtx", t: "num", label: "Messages per request", desc: "How many recent messages are sent each turn.", min: 6},
     {k: "ctxBudget", t: "num", label: "Context budget (tokens)", desc: "Older messages are condensed past about 70% of this.", min: 2000},
-    {k: "compactAt", t: "num", label: "Condense after (messages)", desc: "Folds older messages into the digest.", min: 10},
-    {k: "approve", t: "bool", label: "Ask before changing things", desc: "Confirm commits, pull requests, posts and other writes."},
-    {k: "autoOpen", t: "bool", label: "Open Workspace for new artifacts", desc: "Slides the panel open when the agent builds something (wide screens)."}]},
-  {id: "network", title: "Network", icon: "globe", fields: [
-    {k: "proxy", t: "text", label: "CORS proxy for plugins", desc: "Use {url} where the target address goes, e.g. https://my-worker.example.com/?u={url}"}]},
-  {id: "data", title: "Data", icon: "download", custom: true},
-  {id: "appearance", title: "Appearance", icon: "sun", fields: [
-    {k: "theme", t: "seg", label: "Theme", desc: "Light, dark, or follow the system.", opts: ["light", "dark", "auto"]}]}
+    {k: "compactAt", t: "num", label: "Condense after (messages)", desc: "Folds older messages into a summary.", min: 10},
+    {t: "head", label: "Network"},
+    {k: "proxy", t: "text", label: "CORS proxy for plugins", desc: "Use {url} where the target address goes."}]},
+  {id: "data", title: "Data", icon: "download", custom: true}
 ];
+const SEC_ALIAS = {model: "general", appearance: "general", agent: "advanced", network: "advanced"};
 function fieldHtml(f) {
   const v = SET[f.k];
+  if (f.t === "head") return '<h3>' + esc(f.label) + "</h3>";
+  if (f.t === "model") return '<div class="prow"><span><b>' + esc(f.label) + "</b><small>" + esc(NICE[v] || v) + '</small></span><button class="btn ghost sm" data-pick>Change</button></div>';
   if (f.t === "bool") return '<label class="swrow prow"><span><b>' + esc(f.label) + "</b><small>" + esc(f.desc) + '</small></span><input type="checkbox" data-f="' + f.k + '"' + (v ? " checked" : "") + '><i class="swi"></i></label>';
   let inp;
   if (f.t === "seg") inp = '<div class="segc" data-seg="' + f.k + '">' + f.opts.map(o => '<button type="button" data-v="' + o + '" class="' + (o === v ? "on" : "") + '">' + o[0].toUpperCase() + o.slice(1) + "</button>").join("") + "</div>";
@@ -1541,6 +1550,7 @@ function fieldHtml(f) {
 }
 function bindFields(root, fields) {
   const by = {}; fields.forEach(f => { by[f.k] = f; });
+  root.querySelectorAll("[data-pick]").forEach(b => b.onclick = M.open);
   const commit = (k, val) => { const f = by[k]; if (f.t === "num") { if (val === "") val = f.nullable ? null : (f.min || 0); else { val = +val; if (f.min != null) val = Math.max(f.min, val); if (f.max != null) val = Math.min(f.max, val); } } else if (f.t === "text" || f.t === "secret") val = String(val).trim(); SET[k] = val; saveSet(); if (k === "theme") applyTheme(); if (k === "model") paintModel(); toast("Saved"); };
   root.querySelectorAll("[data-f]").forEach(i => { i.onchange = () => commit(i.dataset.f, i.type === "checkbox" ? i.checked : i.value); });
   root.querySelectorAll(".segc button").forEach(b => b.onclick = () => { b.parentNode.querySelectorAll("button").forEach(x => x.classList.remove("on")); b.classList.add("on"); commit(b.parentNode.dataset.seg, b.dataset.v); });
@@ -1563,7 +1573,7 @@ function bindDataPane(pg) {
   $("dRes").onclick = () => { if (!confirm("Reset all settings to defaults?")) return; localStorage.removeItem(LS_SET); location.reload(); };
 }
 function renderSettingsPage(sec) {
-  const S = SECTIONS.filter(x => x.id === sec)[0] || SECTIONS[0];
+  const S = SECTIONS.filter(x => x.id === (SEC_ALIAS[sec] || sec))[0] || SECTIONS[0];
   const side = SECTIONS.map(x => '<a href="#/settings/' + x.id + '" class="' + (x.id === S.id ? "on" : "") + '">' + I(x.icon, 16) + "<span>" + x.title + "</span></a>").join("");
   const pg = $("page"); pg.innerHTML = pageShell("Settings", "", side, "<h1>" + S.title + "</h1>" + (S.id === "data" ? dataPaneHtml() : S.id === "provider" ? '<div id="keys"></div>' : S.fields.map(fieldHtml).join("")));
   OAIcon.hydrate(pg); if (S.id === "data") bindDataPane(pg); else if (S.id === "provider") M.renderKeys($("keys")); else bindFields(pg, S.fields);
@@ -1576,30 +1586,34 @@ const tile = id => '<span class="ctile" style="--h:' + ([...id].reduce((n, c) =>
 const connTitle = id => (CONN[id] && CONN[id].title) || id;
 function renderConnectorsPage() {
   const ids = Object.keys(PLUGINS).sort((a, b) => connTitle(a).localeCompare(connTitle(b))), all = allCreds();
-  const rows = ids.map(id => {
+  const groups = {"Needs setup": [], "On": [], "Off": []};
+  ids.forEach(id => {
     const p = PLUGINS[id], need = (p.auth || []).some(f => !f.optional && !(all[id] || {})[f.key]), on = SET.off.indexOf(id) < 0, n = Object.keys(p.actions), nOn = n.filter(x => actOn(id, x)).length;
-    return '<a class="crow2" href="#/connectors/' + esc(id) + '">' + tile(id) + '<span class="ctx"><b>' + esc(connTitle(id)) + "</b><small>" + esc((CONN[id] && CONN[id].tagline) || firstSentence(p.description)) + '</small></span>' + (on && nOn < n.length ? '<span class="cst off">' + nOn + "/" + n.length + " actions</span>" : "") + '<span class="cst ' + (!on ? "off" : need ? "need" : "ok") + '">' + (!on ? "Off" : need ? "Needs setup" : "On") + "</span>" + I("chev", 16) + "</a>";
-  }).join("");
-  const pg = $("page"); pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><h1>Connectors</h1><p class="muted">Give the agent access to tools and services. Open one to read what it does, set it up, and choose exactly which actions are allowed. Keys are stored only in this browser.</p><div class="clist">' + rows + "</div></div></div></div>";
+    const about = (CONN[id] && CONN[id].tagline) || firstSentence(p.description);
+    groups[!on ? "Off" : need ? "Needs setup" : "On"].push('<a class="crow2" data-q="' + esc((connTitle(id) + " " + about).toLowerCase()) + '" href="#/connectors/' + esc(id) + '">' + tile(id) + '<span class="ctx"><b>' + esc(connTitle(id)) + "</b><small>" + esc(about) + "</small></span>" + (on && nOn < n.length ? '<span class="cst off">' + nOn + "/" + n.length + " actions</span>" : "") + I("chev", 16) + "</a>");
+  });
+  const html = ["On", "Needs setup", "Off"].filter(g => groups[g].length).map(g => '<section class="cgrp"><h3>' + g + " (" + groups[g].length + ')</h3><div class="clist">' + groups[g].join("") + "</div></section>").join("");
+  const pg = $("page"); pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><h1>Connectors</h1><p class="muted">Tools the agent can use. Keys stay in this browser.</p><input id="cfind" type="search" placeholder="Search connectors" aria-label="Search connectors">' + html + "</div></div></div>";
   OAIcon.hydrate(pg);
+  $("cfind").oninput = e => { const q = e.target.value.trim().toLowerCase(); pg.querySelectorAll(".cgrp").forEach(g => { let any = false; g.querySelectorAll(".crow2").forEach(r => { const hit = r.dataset.q.includes(q); r.classList.toggle("hidden", !hit); any = any || hit; }); g.classList.toggle("hidden", !any); }); };
 }
 function renderConnectorPage(id) {
   const p = PLUGINS[id], pg = $("page");
-  if (!p) { pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><a class="back" href="#/connectors">' + I("left", 16) + "<span>Connectors</span></a><h1>Not found</h1></div></div></div>"; OAIcon.hydrate(pg); return; }
+  if (!p) { pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><a class="back" href="#/connectors">' + I("back", 16) + "<span>Connectors</span></a><h1>Not found</h1></div></div></div>"; OAIcon.hydrate(pg); return; }
   const all = allCreds(), auth = p.auth || [], cd = CONN[id] || {}, acts = Object.keys(p.actions), writes = acts.filter(n => permOf(id, n) === "write");
   const li = a => (a || []).map(x => "<li>" + esc(x) + "</li>").join("");
   const facts = [acts.length + " action" + (acts.length === 1 ? "" : "s") + (writes.length ? ", " + writes.length + " can change something" : ", all read only") + ".", p.host ? "Sends requests to " + host(p.host) + "." : "", p.proxy ? "Needs a CORS proxy under Settings > Network." : ""].filter(Boolean);
   const perms = acts.map(n => { const a = p.actions[n], w = permOf(id, n) === "write", args = Object.keys(a.args || {}), full = id + "." + n;
     return '<div class="perm' + (actOn(id, n) ? "" : " off") + '"><span class="pb ' + (w ? "write" : "read") + '">' + (w ? "Write" : "Read") + '</span><span class="pt"><b>' + esc(full) + "</b><small>" + esc(a.description || "") + (args.length ? " Inputs: " + esc(args.join(", ")) + "." : "") + "</small></span>" +
       '<span class="pctl">' + (w ? '<label class="askl" title="Ask before this runs"><input type="checkbox" data-ask="' + esc(n) + '"' + (askOn(id, n) ? " checked" : "") + "><span>Ask first</span></label>" : "") + '<label class="swrow nomar" aria-label="Allow ' + esc(full) + '"><input type="checkbox" data-act="' + esc(n) + '"' + (actOn(id, n) ? " checked" : "") + '><i class="swi sm"></i></label></span></div>'; }).join("");
-  pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><a class="back" href="#/connectors">' + I("left", 16) + "<span>Connectors</span></a>" +
+  pg.innerHTML = '<div class="pg single"><div class="pgmain"><div class="pgin"><a class="back" href="#/connectors">' + I("back", 16) + "<span>Connectors</span></a>" +
     '<div class="chead2">' + tile(id) + '<div class="ctx"><h1>' + esc(connTitle(id)) + '</h1><p class="muted">' + esc(cd.tagline || firstSentence(p.description)) + '</p></div><label class="swrow nomar" aria-label="Use ' + esc(id) + '"><input type="checkbox" data-on><i class="swi"></i></label></div>' +
-    "<h3>About</h3><p>" + esc(cd.about || p.details || p.description) + '</p><ul class="facts">' + facts.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" +
-    (cd.can && cd.can.length ? "<h3>What it can do</h3><ul class=\"facts\">" + li(cd.can) + "</ul>" : "") +
-    (cd.care && cd.care.length ? "<h3>Good to know</h3><ul class=\"facts\">" + li(cd.care) + "</ul>" : "") +
     "<h3>Setup</h3><p>" + esc(cd.setup || (auth.length ? "Enter the credentials below." : "No setup needed.")) + "</p>" +
     (auth.length ? auth.map(f => '<div class="prow col"><span><b>' + esc(f.label || f.key) + "</b><small>" + (f.optional ? "Optional" : "Required") + '</small></span><input type="password" autocomplete="off" data-k="' + esc(f.key) + '" value="' + esc((all[id] || {})[f.key]) + '"></div>').join("") : "") +
-    '<h3>Permissions</h3><p class="muted">Switch off any action to stop the agent from using it. Write actions can also be set to ask you first.</p><div class="pbulk"><button class="btn ghost sm" data-bulk="all">Allow all</button><button class="btn ghost sm" data-bulk="read">Read only</button><button class="btn ghost sm" data-bulk="none">Disable all</button></div><div class="perms">' + perms + "</div></div></div></div>";
+    '<h3>Permissions</h3><p class="muted">Switch off any action to stop the agent from using it. Write actions can also be set to ask you first.</p><div class="pbulk"><button class="btn ghost sm" data-bulk="all">Allow all</button><button class="btn ghost sm" data-bulk="read">Read only</button><button class="btn ghost sm" data-bulk="none">Disable all</button></div><div class="perms">' + perms + "</div>" +
+    "<h3>About</h3><p>" + esc(cd.about || p.details || p.description) + '</p><ul class="facts">' + facts.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" +
+    (cd.can && cd.can.length ? "<h3>What it can do</h3><ul class=\"facts\">" + li(cd.can) + "</ul>" : "") +
+    (cd.care && cd.care.length ? "<h3>Good to know</h3><ul class=\"facts\">" + li(cd.care) + "</ul>" : "") + "</div></div></div>";
   OAIcon.hydrate(pg);
   const sw = pg.querySelector("[data-on]"); sw.checked = SET.off.indexOf(id) < 0;
   sw.onchange = () => { SET.off = SET.off.filter(x => x !== id); if (!sw.checked) SET.off.push(id); saveSet(); toast(sw.checked ? "Connector on" : "Connector off"); };
@@ -1722,13 +1736,16 @@ function popMenu(anchor, items) {
   document.querySelectorAll(".popm").forEach(n => n.remove());
   const m = el("div", "popm"), r = anchor.getBoundingClientRect(); m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 270)) + "px"; m.style.top = (r.bottom + 6) + "px";
   items.forEach(it => { if (it.sep) { m.appendChild(el("div", "psep")); return; } const b = el("button", it.on ? "on" : "", "<span></span><small></small>"); b.querySelector("span").textContent = it.label; b.querySelector("small").textContent = it.note || ""; b.onclick = () => { m.remove(); it.run(); }; m.appendChild(b); });
-  document.body.appendChild(m); setTimeout(() => document.addEventListener("click", function h(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("click", h); } }), 0);
+  document.body.appendChild(m); if (r.bottom + 6 + m.offsetHeight > window.innerHeight) m.style.top = Math.max(8, r.top - 6 - m.offsetHeight) + "px";
+  setTimeout(() => document.addEventListener("click", function h(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("click", h); } }), 0);
 }
+function openAgentMenu(anchor) { const s = cur(), p = projectOf(s); popMenu(anchor, allAgents().map(a => ({label: a.name, note: (p && (p.agentIds.indexOf(a.id) >= 0 || p.defaultAgent === a.id) ? "project · " : "") + short(a.description || (a.builtin ? "Built in" : ""), 40), on: a.id === s.agentId, run: () => setAgent(s, a.id)})).concat([{sep: 1}, {label: "Manage agents…", run: () => nav("/agents")}, {label: "Build an agent with OpenAgent…", run: () => openBuilder("Create a new persistent custom agent for me. Ask me what it should do if you need to, then write its name, description, tone, agent.md, skill.md (with a Checklist) and turn.md, save it with agent_save, verify it, and offer to switch this thread to it.\n\nThe agent is for: ")}])); }
+function openProjectMenu(anchor) { const s = cur(); popMenu(anchor, [{label: "No project", on: !s.projectId, run: () => setProject(s, null)}].concat(Object.keys(DB.projects).map(k => ({label: DB.projects[k].name, note: short(DB.projects[k].description || "", 40), on: s.projectId === k, run: () => setProject(s, k)}))).concat([{sep: 1}, {label: "New project…", run: () => { const n = prompt("Project name"); if (n && n.trim()) { const p = saveProject({name: n.trim()}); setProject(s, p.id); } }}, {label: "All projects…", run: () => nav("/projects")}])); }
 function paintChips() {
   const s = cur(), a = agentOf(s), p = projectOf(s);
   $("agentChip").innerHTML = I("bot", 14) + "<span></span>"; $("agentChip").querySelector("span").textContent = a.name;
   $("projChip").innerHTML = I("folder", 14) + "<span></span>"; $("projChip").querySelector("span").textContent = p ? p.name : "No project";
-  $("agentChip").title = "Agent for this thread"; $("projChip").title = "Project for this thread";
+  $("agentChip").classList.toggle("hidden", s.agentId === "default"); $("projChip").classList.toggle("hidden", !p); $("agentChip").title = "Agent for this thread"; $("projChip").title = "Project for this thread";
 }
 function renderProjectList() {
   const box = $("plist"); if (!box) return; box.innerHTML = "";
@@ -1743,6 +1760,7 @@ function route() {
   document.body.classList.toggle("paged", paged); pg.classList.toggle("hidden", !paged);
   document.querySelectorAll("#btnSettings,#btnPlugins,#btnAgents,#btnProjects").forEach(b => b.classList.remove("on"));
   if (!paged) return;
+  if (UI.right) setRight(false);
   const sub = parts[1] ? decodeURIComponent(parts[1]) : "";
   if (parts[0] === "settings") { $("btnSettings").classList.add("on"); renderSettingsPage(parts[1]); }
   else if (parts[0] === "connectors") { $("btnPlugins").classList.add("on"); if (sub) renderConnectorPage(sub); else renderConnectorsPage(); }
@@ -1755,15 +1773,18 @@ function applyTheme() {
   let t = SET.theme; if (t === "auto") t = (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", t);
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "dark" ? "#262624" : "#faf9f5";
-  const tb = $("btnTheme"); if (tb) tb.innerHTML = I(t === "dark" ? "sun" : "moon", 19);
 }
+function toggleTheme() { SET.theme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"; saveSet(); applyTheme(); }
 
 // ---------- init ----------
 async function init() {
   OAIcon.hydrate(document); applyTheme();
   paintModel(); paintModes(); setupMic();
-  $("modelchip").onclick = M.open; $("btnSearch").onclick = openPalette; $("btnSearchTop").onclick = openPalette;
-  document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { toggleMode(b.dataset.mode); $("input").focus(); });
+  $("modelchip").onclick = M.open; $("btnSearch").onclick = openPalette; $("btnNew").onclick = () => { nav("/"); newSession(); };
+  document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { toggleMode(b.dataset.mode); if (b.dataset.mode === "auto") $("modes").classList.add("hidden"); });
+  $("modebtn").onclick = () => $("modes").classList.toggle("hidden");
+  document.addEventListener("click", e => { if (!e.target.closest("#modes, #modebtn")) $("modes").classList.add("hidden"); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") $("modes").classList.add("hidden"); });
   setLeft(window.innerWidth > 820);
   $("btnLeft").onclick = () => setLeft(true); $("btnLeftClose").onclick = () => setLeft(false); $("scrimL").onclick = () => setLeft(false);
   $("btnRight").onclick = () => setRight(!UI.right); $("btnRightClose").onclick = () => setRight(false); $("scrimR").onclick = () => setRight(false);
@@ -1771,9 +1792,10 @@ async function init() {
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { UI.tab = b.dataset.tab; renderRight(); });
   $("btnSend").onclick = () => { if (cur().running && !$("input").value.trim() && !UI.att.length) stop(cur()); else send(); };
   $("btnResume").onclick = () => resume(cur()); $("btnReset").onclick = () => newSession();
-  $("btnExport").onclick = exportLog; $("btnAgents").onclick = () => nav("/agents"); $("btnProjects").onclick = () => nav("/projects"); $("btnNewProj").onclick = newProjectPrompt;
-  $("agentChip").onclick = e => { const s = cur(), p = projectOf(s); popMenu(e.currentTarget, allAgents().map(a => ({label: a.name, note: (p && (p.agentIds.indexOf(a.id) >= 0 || p.defaultAgent === a.id) ? "project · " : "") + short(a.description || (a.builtin ? "Built in" : ""), 40), on: a.id === s.agentId, run: () => setAgent(s, a.id)})).concat([{sep: 1}, {label: "Manage agents…", run: () => nav("/agents")}, {label: "Build an agent with OpenAgent…", run: () => openBuilder("Create a new persistent custom agent for me. Ask me what it should do if you need to, then write its name, description, tone, agent.md, skill.md (with a Checklist) and turn.md, save it with agent_save, verify it, and offer to switch this thread to it.\n\nThe agent is for: ")}])); };
-  $("projChip").onclick = e => { const s = cur(); popMenu(e.currentTarget, [{label: "No project", on: !s.projectId, run: () => setProject(s, null)}].concat(Object.keys(DB.projects).map(k => ({label: DB.projects[k].name, note: short(DB.projects[k].description || "", 40), on: s.projectId === k, run: () => setProject(s, k)}))).concat([{sep: 1}, {label: "New project…", run: () => { const n = prompt("Project name"); if (n && n.trim()) { const p = saveProject({name: n.trim()}); setProject(s, p.id); } }}, {label: "All projects…", run: () => nav("/projects")}])); };
+  $("btnAgents").onclick = () => nav("/agents"); $("btnProjects").onclick = () => nav("/projects"); $("btnNewProj").onclick = newProjectPrompt;
+  $("agentChip").onclick = e => openAgentMenu(e.currentTarget);
+  $("projChip").onclick = e => openProjectMenu(e.currentTarget);
+  $("btnPlus").onclick = e => { const b = e.currentTarget, s = cur(), p = projectOf(s); popMenu(b, [{label: "Attach files or images", run: () => $("file").click()}, {label: "Agent: " + agentOf(s).name, note: "Who answers in this thread", run: () => openAgentMenu(b)}, {label: "Project: " + (p ? p.name : "none"), note: "Shared instructions and files", run: () => openProjectMenu(b)}, {label: "Connectors", note: "Tools the agent can use", run: openPlugins}]); };
   $("btnSettings").onclick = openSettings; $("btnPlugins").onclick = openPlugins;
   const inp = $("input");
   inp.addEventListener("input", () => { inp.style.height = "auto"; inp.style.height = Math.min(inp.scrollHeight, 200) + "px"; updateSend(); slashAt = 0; paintSlash(); });
@@ -1784,7 +1806,6 @@ async function init() {
     if (b.dataset.send) send(b.dataset.send); else if (b.dataset.attach) $("file").click();
     else { inp.value = b.dataset.fill; inp.focus(); const at = inp.value.indexOf("owner/name"); if (at >= 0) inp.setSelectionRange(at, at + 10); updateSend(); }
   });
-  $("btnAttach").onclick = () => $("file").click();
   $("file").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
   inp.addEventListener("paste", e => { const fs = Array.from((e.clipboardData && e.clipboardData.files) || []); if (fs.length) { e.preventDefault(); addFiles(fs); } });
   const cp = $("composer");
@@ -1792,8 +1813,10 @@ async function init() {
   ["dragleave", "drop"].forEach(n => cp.addEventListener(n, e => { e.preventDefault(); cp.classList.remove("drag"); }));
   cp.addEventListener("drop", e => { if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
   $("strip").onclick = () => { UI.tab = "plan"; setRight(true); };
-  $("ttl").onclick = () => { const s = cur(), n = prompt("Rename thread", s.title); if (n && n.trim()) { s.title = n.trim().slice(0, 60); saveAll(); paint(); renderSessions(); } };
-  $("btnTheme").onclick = () => { const dark = document.documentElement.getAttribute("data-theme") === "dark"; SET.theme = dark ? "light" : "dark"; saveSet(); applyTheme(); };
+  $("ttl").onclick = e => { const s = cur(); popMenu(e.currentTarget, [
+    {label: "Rename", run: () => { const n = prompt("Rename thread", s.title); if (n && n.trim()) { s.title = n.trim().slice(0, 60); saveAll(); paint(); renderSessions(); } }},
+    {label: "Export", note: "Download this thread", run: exportLog},
+    {label: "Delete", note: "Remove this thread", run: () => deleteSession(s.id)}]); };
   const sc = $("scroll");
   sc.addEventListener("scroll", () => { const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 140; stick = near; $("toBottom").classList.toggle("hidden", near); });
   $("toBottom").onclick = () => { stick = true; sc.scrollTop = sc.scrollHeight; };
