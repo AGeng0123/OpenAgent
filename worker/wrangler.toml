@@ -10,6 +10,9 @@ SUPABASE_URL = "https://fvnmjngprpkyogmrufku.supabase.co"
 SUPABASE_KEY = "sb_publishable_5YXJs6OUMzp77R4pgZI0jQ_YZPrS6mc"
 ALLOWED_ORIGIN = "https://ageng0123.github.io"
 PROXY_HOSTS = "api.notion.com"
+# Web access limits per account per day. Search also needs: npx wrangler secret put TAVILY_API_KEY
+WEB_DAILY = "300"
+SEARCH_DAILY = "30"
 
 # Per-IP rate limit: the Origin check alone does not stop scripts that fake it.
 [[ratelimits]]

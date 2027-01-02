@@ -36,7 +36,7 @@ window.OAArt = (() => {
     pyodide: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/"
   };
 
-  const HOOK = '<script>(function(){var P=function(t,a){try{parent.postMessage({oa:1,id:window.__oaid,t:t,m:a.map(function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){P(k,[].slice.call(arguments));try{o.apply(console,arguments)}catch(e){}}});window.__oaready=function(){P("ready",[])};window.addEventListener("error",function(e){P("error",[e.message+(e.lineno?" (line "+e.lineno+")":"")])});window.addEventListener("unhandledrejection",function(e){P("error",["Unhandled: "+(e.reason&&e.reason.message||e.reason)])});document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||/^(https?:|mailto:|tel:|#|javascript:|data:|blob:)/i.test(h))return;e.preventDefault();P("nav",[h])},true)})();<\/script>';
+  const HOOK = '<script>(function(){var P=function(t,a){try{parent.postMessage({oa:1,id:window.__oaid,t:t,m:a.map(function(x){try{return typeof x==="string"?x:JSON.stringify(x)}catch(e){return String(x)}}).join(" ")},"*")}catch(e){}};["log","info","warn","error"].forEach(function(k){var o=console[k];console[k]=function(){P(k,[].slice.call(arguments));try{o.apply(console,arguments)}catch(e){}}});window.__oaready=function(){P("ready",[])};var W={},wn=0;window.webFetch=function(u){if(parent===window)return fetch(u);return new Promise(function(res,rej){var k=++wn;W[k]=[res,rej];parent.postMessage({oa:1,id:window.__oaid,t:"web",n:k,url:String(u),m:[]},"*");setTimeout(function(){if(W[k]){delete W[k];rej(new Error("webFetch timed out"))}},30000)})};window.addEventListener("message",function(e){var d=e.data;if(e.source!==parent||!d||!d.oaWeb||!W[d.oaWeb])return;var p=W[d.oaWeb];delete W[d.oaWeb];if(d.error)return p[1](new Error(d.error));var t=d.text;p[0]({ok:d.status>=200&&d.status<300,status:d.status,url:d.url,text:function(){return Promise.resolve(t)},json:function(){return Promise.resolve().then(function(){return JSON.parse(t)})}})});window.addEventListener("error",function(e){P("error",[e.message+(e.lineno?" (line "+e.lineno+")":"")])});window.addEventListener("unhandledrejection",function(e){P("error",["Unhandled: "+(e.reason&&e.reason.message||e.reason)])});document.addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||/^(https?:|mailto:|tel:|#|javascript:|data:|blob:)/i.test(h))return;e.preventDefault();P("nav",[h])},true)})();<\/script>';
 
   const isHtml = k => /\.html?$/i.test(k);
   const isModule = src => /^\s*(import\s[^(]|export\s)/m.test(String(src));
@@ -176,7 +176,7 @@ window.OAArt = (() => {
       f.style.cssText = "position:fixed;left:0;top:0;width:800px;height:600px;border:0;opacity:.002;pointer-events:none;z-index:-1";
       const logs = [], wait = slow(art); let timer, over = false;
       const end = () => { if (over) return; over = true; clearTimeout(timer); window.removeEventListener("message", h); f.remove(); res(logs); };
-      const h = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t === "ready") { if (wait) { clearTimeout(timer); timer = setTimeout(end, Math.min(ms || 600, 5000)); } } else if (d.t !== "nav" && d.t !== "rpc") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); } };
+      const h = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t === "ready") { if (wait) { clearTimeout(timer); timer = setTimeout(end, Math.min(ms || 600, 5000)); } } else if (d.t !== "nav" && d.t !== "rpc" && d.t !== "web") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); } };
       window.addEventListener("message", h); f.srcdoc = build(art, id, mdfn); document.body.appendChild(f);
       timer = setTimeout(() => { if (wait) logs.push({t: "error", m: "Still running after 45 seconds"}); end(); }, wait ? 45000 : Math.min(Math.max(ms || 2500, 500), 15000));
     });
@@ -380,13 +380,25 @@ window.OAArt = (() => {
       let done = false, loaded = false, ready = !slow(art), timer;
       const fail = () => { if (done) return; done = true; window.removeEventListener("message", lh); f.remove(); rej(new Error("The page did not finish loading")); };
       const go = () => { if (done || !loaded || !ready) return; done = true; clearTimeout(timer); setTimeout(() => res({id, logs, call: (c, a, t) => rpc(f.contentWindow, id, c, a, t), close: () => { window.removeEventListener("message", lh); f.remove(); }}), o.settle || 700); };
-      const lh = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t === "ready") { ready = true; go(); } else if (d.t !== "rpc" && d.t !== "nav") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); } };
+      const lh = e => { const d = e.data; if (d && d.oa && d.id === id) { if (d.t === "ready") { ready = true; go(); } else if (d.t !== "rpc" && d.t !== "nav" && d.t !== "web") logs.push({t: d.t, m: String(d.m).slice(0, 500)}); } };
       window.addEventListener("message", lh);
       f.onload = () => { loaded = true; go(); };
       f.srcdoc = build(art, id, mdfn); document.body.appendChild(f);
       timer = setTimeout(() => { if (loaded) { ready = true; go(); } else fail(); }, slow(art) ? 45000 : 10000);
     });
   }
+  // webFetch() from inside an artifact: only frames of this page, GET only, and a cap per frame.
+  // The account token stays here; the frame only gets the page back.
+  const webUse = new WeakMap(); let webHandler = null;
+  const setWeb = fn => { webHandler = fn; };
+  if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("message", e => {
+    const d = e.data; if (!d || !d.oa || d.t !== "web" || !webHandler) return;
+    const f = [].find.call(document.querySelectorAll("iframe"), x => x.contentWindow === e.source); if (!f) return;
+    const n = (webUse.get(f) || 0) + 1, back = m => { try { e.source.postMessage(Object.assign({oaWeb: d.n}, m), "*"); } catch (x) {} };
+    webUse.set(f, n);
+    if (n > 60) return back({error: "Too many web requests from this page"});
+    webHandler(String(d.url)).then(r => back({status: r.status, url: r.url, text: r.text}), x => back({error: x.message}));
+  });
   const crcT = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
   function crc32(u) { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = crcT[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
   function zip(files) {
@@ -410,5 +422,5 @@ window.OAArt = (() => {
     end.setUint32(0, 0x06054b50, true); end.setUint16(8, names.length, true); end.setUint16(10, names.length, true); end.setUint32(12, cs, true); end.setUint32(16, off, true);
     return new Blob(chunks.concat(cen, [new Uint8Array(end.buffer)]), {type: "application/zip"});
   }
-  return {norm, slug, extOf, size, fmtSize, pickEntry, detect, kind, runnable, visual, slow, CDN, build, run, zip, esc, rpc, session};
+  return {setWeb, norm, slug, extOf, size, fmtSize, pickEntry, detect, kind, runnable, visual, slow, CDN, build, run, zip, esc, rpc, session};
 })();

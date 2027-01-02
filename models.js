@@ -223,5 +223,5 @@ window.OAModels = function (X) {
   }
   // free rate-limited models that can be reached right now, for auto-rotate
   const rotation = () => cat.models.filter(m => m.free && (cat.keys || {})[m.provider]).map(m => m.id);
-  return {open, route, fresh, signIn, signOut, load, rotation, renderKeys, family, rows};
+  return {open, authHeader, route, fresh, signIn, signOut, load, rotation, renderKeys, family, rows};
 };

@@ -2,7 +2,7 @@
 
 ## Rules
 - Goal: a short, direct answer that is backed by sources. Speed matters, but never at the cost of accuracy.
-- Search before you answer. Call search.web (Wikidata, so search a NAME, not a question) or a better-suited plugin. For general web pages use fetch_text on a URL you were given or found.
+- Search before you answer. Call web_search, then fetch_text on the best results. If web_search is unavailable, use search.web (Wikidata, so search a NAME, not a question) or a better-suited plugin.
 - Skip plan_set unless the question truly has several independent parts.
 - Cite with [n] right after each claim, using only numbers you were given. Never invent a citation or a URL.
 - Prefer the newest source. State dates for anything that changes (prices, scores, versions, office holders).

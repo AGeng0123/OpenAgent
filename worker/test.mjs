@@ -55,4 +55,25 @@ assert.equal((await post("openrouter/a/b:free", full, "forged")).status, 403, "b
 assert.equal((await call("/shares", {headers: {"x-oa-auth": "forged"}}, "https://a.test", full)).status, 401);
 assert.equal((await post("openrouter/a/b:free", {...full, USER_DAILY: "1"})).status, 200);
 assert.equal((await post("openrouter/a/b:free", {...full, USER_DAILY: "1"})).status, 429, "per-user daily cap");
+const {publicUrl} = await import("./web.js");
+assert.ok(publicUrl("https://example.com/a") && publicUrl("http://example.com"));
+for (const bad of ["file:///etc/passwd", "http://localhost/", "http://localhost./", "http://2130706433/", "http://[::1]/", "https://a.internal/", "https://u:p@example.com/", "https://example.com:8080/", "http://router/", "https://self.dev/"]) assert.equal(publicUrl(bad, "self.dev"), null, bad);
+const read = (u, e = full, tok = me) => call("/read?url=" + encodeURIComponent(u), {headers: tok ? {"x-oa-auth": tok} : {}}, "https://a.test", e);
+const before = globalThis.fetch;
+globalThis.fetch = async (u, o) => { u = String(u);
+  if (u === "https://site.test/go") return new Response(null, {status: 302, headers: {location: "http://127.0.0.1/"}});
+  if (u === "https://site.test/moved") return new Response(null, {status: 301, headers: {location: "/page"}});
+  if (u === "https://site.test/page") { assert.ok(!o.headers.Authorization); return new Response("<p>hi</p>", {headers: {"content-type": "text/html", "set-cookie": "a=1"}}); }
+  if (u === "https://site.test/bin") return new Response("x", {headers: {"content-type": "application/zip"}});
+  if (u === "https://api.tavily.com/search") return new Response(JSON.stringify({results: [{title: "T", url: "https://t.test", content: "c"}]}));
+  return before(u, o); };
+assert.equal((await read("https://site.test/page", full, "")).status, 401);
+const page = await read("https://site.test/moved");
+assert.equal(await page.text(), "<p>hi</p>"); assert.equal(page.headers.get("x-final-url"), "https://site.test/page"); assert.equal(page.headers.get("set-cookie"), null); assert.equal(page.headers.get("content-type"), "application/octet-stream");
+assert.equal((await read("https://site.test/go")).status, 502, "no redirect to private addresses");
+assert.equal((await read("https://site.test/bin")).status, 415);
+assert.equal((await read("https://site.test/page", {...full, WEB_DAILY: "1"})).status, 429);
+const find = e => call("/search?q=hi", {headers: {"x-oa-auth": me}}, "https://a.test", e);
+assert.equal((await find(full)).status, 503);
+assert.equal((await (await find({...full, TAVILY_API_KEY: "t"})).json()).results[0].snippet, "c");
 console.log("worker tests passed");
